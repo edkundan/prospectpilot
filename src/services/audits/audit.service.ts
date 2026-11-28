@@ -1,5 +1,6 @@
 import { createClient, isSupabaseServerConfigured } from '@/lib/supabase/server';
 import { AuditFinding, WebsiteAuditReport, LeadAudit, LeadStatus, WebsiteStatus } from '@/types';
+import { EmailCrawlerService } from '@/services/crawler/email-crawler.service';
 
 // In-memory store for fallback/local development when Supabase tables are not yet configured
 const memoryAudits: LeadAudit[] = [];
@@ -520,16 +521,42 @@ export class AuditService {
         auditRecord.id = insertedAudit.id;
       }
 
-      // 2. Update lead score, website_status, and lead_status
-      const { error: updateErr } = await supabase
+      // Attempt live website email crawl alongside audit
+      let crawledEmail: string | null = null;
+      try {
+        const crawlRes = await EmailCrawlerService.crawlWebsite(lead.website, lead.business_name);
+        if (crawlRes.primaryEmail) {
+          crawledEmail = crawlRes.primaryEmail;
+        }
+      } catch {
+        // Non-blocking email crawl
+      }
+
+      // 2. Update lead score, website_status, and lead_status (and real email if discovered)
+      const updatePayload: Record<string, unknown> = {
+        lead_score: report.opportunityScore,
+        website_status: websiteStatus,
+        lead_status: nextLeadStatus,
+        updated_at: new Date().toISOString(),
+      };
+      if (crawledEmail) {
+        updatePayload.email = crawledEmail;
+      }
+
+      let { error: updateErr } = await supabase
         .from('leads')
-        .update({
-          lead_score: report.opportunityScore,
-          website_status: websiteStatus,
-          lead_status: nextLeadStatus,
-          updated_at: new Date().toISOString(),
-        })
+        .update(updatePayload)
         .eq('id', leadId);
+
+      // Gracefully handle if email column does not exist yet on remote Supabase table
+      if (updateErr && (updateErr.message?.includes('column "email"') || updateErr.message?.includes('email'))) {
+        delete updatePayload.email;
+        const retry = await supabase
+          .from('leads')
+          .update(updatePayload)
+          .eq('id', leadId);
+        updateErr = retry.error;
+      }
 
       if (updateErr) {
         console.error('Failed to update lead score:', updateErr);

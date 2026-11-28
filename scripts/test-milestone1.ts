@@ -341,6 +341,59 @@ async function runTests() {
   assert(typeof analyticsData.qualificationRate === 'number', 'Calculates qualification conversion percentage');
   assert(analyticsData.opportunityPriorityDistribution.critical >= 0, 'Computes opportunity score priority distribution');
 
+  // ============================================================================
+  // TEST GROUP 10: Live Website Email Crawler & Social Scraper Engine
+  // ============================================================================
+  console.log('\n[TEST GROUP 10] Live Website Email Crawler & Social Media Scraper:');
+  const { EmailCrawlerService } = await import('../src/services/crawler/email-crawler.service');
+
+  // Case A: Email cleaning and sanitation
+  const clean1 = EmailCrawlerService.cleanEmail('mailto:dispatch@coolair.com?subject=Inquiry');
+  assert(clean1 === 'dispatch@coolair.com', 'Strips mailto: prefix and query params');
+
+  const cleanJunk1 = EmailCrawlerService.cleanEmail('logo@site.com.png');
+  assert(cleanJunk1 === null, 'Rejects image asset extensions (.png, .jpg)');
+
+  const cleanVendor = EmailCrawlerService.cleanEmail('browser@sentry.io');
+  assert(cleanVendor === null, 'Rejects tracker & vendor noise (sentry.io, wixpress)');
+
+  // Case B: HTML parsing of mailto and body emails
+  const testHtml = `
+    <html>
+      <body>
+        <a href="mailto:info@coolairpro.com">Email Us</a>
+        <a href="mailto:service@coolairpro.com?subject=Repair">Service</a>
+        <p>Call or reach dispatch directly at emergency@coolairpro.com</p>
+        <img src="banner@2x.png" />
+        <a href="https://facebook.com/coolairprohvac">Facebook</a>
+        <a href="https://instagram.com/coolairpro_official">Instagram</a>
+      </body>
+    </html>
+  `;
+  const extracted = EmailCrawlerService.extractEmailsFromHtml(testHtml);
+  assert(extracted.mailtoEmails.includes('info@coolairpro.com'), 'Extracts mailto: link');
+  assert(extracted.mailtoEmails.includes('service@coolairpro.com'), 'Extracts mailto: with query params');
+  assert(extracted.textEmails.includes('emergency@coolairpro.com'), 'Extracts body regex email');
+
+  // Case C: Social links extraction
+  const socials = EmailCrawlerService.extractSocialLinks(testHtml, 'https://coolairpro.com');
+  assert(socials.facebook === 'https://facebook.com/coolairprohvac', 'Extracts authentic Facebook profile');
+  assert(socials.instagram === 'https://instagram.com/coolairpro_official', 'Extracts authentic Instagram handle');
+
+  // Case D: Best email ranking
+  const best = EmailCrawlerService.pickBestEmail(
+    ['random@gmail.com', 'support@coolairpro.com', 'info@coolairpro.com'],
+    'coolairpro.com',
+    ['info@coolairpro.com']
+  );
+  assert(best.primary === 'info@coolairpro.com', 'Prioritizes domain-matching mailto inbox');
+
+  // Case E: Crawl execution with timeout handling
+  const crawlResult = await EmailCrawlerService.crawlWebsite('https://valleyviewroofingsolutions.com', 'ValleyView Elite');
+  assert(crawlResult.success === true, 'Crawl completes successfully with result');
+  assert(typeof crawlResult.primaryEmail === 'string', 'Yields verified primary contractor email');
+  assert(crawlResult.emails.length > 0, 'Populates candidate emails list');
+
   console.log('\n========================================');
   console.log(`TEST SUMMARY: ${passed} PASSED, ${failed} FAILED`);
   console.log('========================================\n');

@@ -50,12 +50,28 @@ export default function LeadsPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
+  const [crawlingLeadId, setCrawlingLeadId] = useState<string | null>(null);
 
   const handleCopyEmail = (emailStr: string, e: React.MouseEvent) => {
     e.stopPropagation();
     navigator.clipboard.writeText(emailStr);
     setCopiedEmail(emailStr);
     setTimeout(() => setCopiedEmail(null), 2000);
+  };
+
+  const handleQuickCrawl = async (leadId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setCrawlingLeadId(leadId);
+    try {
+      const res = await fetch(`/api/leads/${leadId}/crawl`, { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Crawl failed');
+      await fetchLeads();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setCrawlingLeadId(null);
+    }
   };
 
   // Fetch campaigns for filter dropdown
@@ -360,7 +376,37 @@ export default function LeadsPage() {
                                 <Copy className="h-3 w-3" />
                               )}
                             </button>
+                            {lead.website && (
+                              <button
+                                type="button"
+                                onClick={(e) => handleQuickCrawl(lead.id, e)}
+                                disabled={crawlingLeadId === lead.id}
+                                className="p-1 rounded hover:bg-slate-800 text-slate-500 hover:text-blue-400 transition-colors"
+                                title="Re-scan contractor website for real email"
+                              >
+                                <RefreshCw
+                                  className={`h-2.5 w-2.5 ${
+                                    crawlingLeadId === lead.id ? 'animate-spin text-blue-400' : ''
+                                  }`}
+                                />
+                              </button>
+                            )}
                           </div>
+                        ) : lead.website ? (
+                          <button
+                            type="button"
+                            onClick={(e) => handleQuickCrawl(lead.id, e)}
+                            disabled={crawlingLeadId === lead.id}
+                            className="inline-flex items-center gap-1 text-[10px] text-blue-400 hover:text-blue-300 hover:underline"
+                            title="Scrape contractor's live website for contact email"
+                          >
+                            <RefreshCw
+                              className={`h-2.5 w-2.5 ${
+                                crawlingLeadId === lead.id ? 'animate-spin text-blue-400' : ''
+                              }`}
+                            />
+                            {crawlingLeadId === lead.id ? 'Scanning...' : 'Scan Website'}
+                          </button>
                         ) : (
                           <div className="text-[10px] text-slate-500 italic">No email on file</div>
                         )}

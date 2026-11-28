@@ -20,6 +20,7 @@ import {
   Copy,
   Check,
   ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -45,12 +46,31 @@ export default function CampaignDetailPage({ params }: PageProps) {
   const [isDiscoveryOpen, setIsDiscoveryOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
+  const [isBatchCrawling, setIsBatchCrawling] = useState(false);
+  const [crawlMessage, setCrawlMessage] = useState<string | null>(null);
 
   const handleCopyEmail = (emailStr: string, e: React.MouseEvent) => {
     e.stopPropagation();
     navigator.clipboard.writeText(emailStr);
     setCopiedEmail(emailStr);
     setTimeout(() => setCopiedEmail(null), 2000);
+  };
+
+  const handleBatchCrawl = async () => {
+    setIsBatchCrawling(true);
+    setCrawlMessage('Scanning live website footers & contact pages for real contractor emails...');
+    try {
+      const res = await fetch(`/api/campaigns/${id}/crawl-emails`, { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to crawl emails');
+      setCrawlMessage(json.message || `Crawl finished. Updated ${json.updatedCount} leads.`);
+      await loadData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Crawler error';
+      setCrawlMessage(`Crawler error: ${msg}`);
+    } finally {
+      setIsBatchCrawling(false);
+    }
   };
 
   const loadData = useCallback(async () => {
@@ -68,7 +88,12 @@ export default function CampaignDetailPage({ params }: PageProps) {
       const leadsRes = await fetch(`/api/leads?campaign_id=${id}&pageSize=100`);
       const leadsJson = await leadsRes.json();
       if (!leadsRes.ok) throw new Error(leadsJson.error || 'Failed to fetch leads');
-      setLeads(leadsJson.data.data || []);
+      const leadsList = Array.isArray(leadsJson.data)
+        ? leadsJson.data
+        : Array.isArray(leadsJson.data?.data)
+        ? leadsJson.data.data
+        : [];
+      setLeads(leadsList);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to load campaign data';
       console.error(err);
@@ -175,6 +200,18 @@ export default function CampaignDetailPage({ params }: PageProps) {
           <Button
             variant="outline"
             size="sm"
+            onClick={handleBatchCrawl}
+            isLoading={isBatchCrawling}
+            className="text-xs gap-1.5 border-blue-800/60 bg-blue-950/20 text-blue-400 hover:bg-blue-950/40"
+            title="Crawls live websites of leads to extract real mailto: emails"
+          >
+            <Mail className="h-3.5 w-3.5 text-blue-400" />
+            {isBatchCrawling ? 'Crawling...' : 'Crawl Real Emails'}
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setIsExportModalOpen(true)}
             className="text-xs gap-1.5 border-emerald-800/60 bg-emerald-950/20 text-emerald-400 hover:bg-emerald-950/40"
           >
@@ -199,6 +236,23 @@ export default function CampaignDetailPage({ params }: PageProps) {
           </Button>
         </div>
       </div>
+
+      {crawlMessage && (
+        <div className="rounded-xl border border-blue-500/30 bg-blue-950/30 p-3.5 text-xs text-blue-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <RefreshCw className={`h-4 w-4 text-blue-400 shrink-0 ${isBatchCrawling ? 'animate-spin' : ''}`} />
+            <span>{crawlMessage}</span>
+          </div>
+          {!isBatchCrawling && (
+            <button
+              onClick={() => setCrawlMessage(null)}
+              className="text-slate-400 hover:text-white text-xs px-2 py-0.5 rounded"
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Target Progress & Specs */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

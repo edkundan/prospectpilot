@@ -30,6 +30,8 @@ import {
   Check,
   Share2,
   Star,
+  Mail,
+  RefreshCw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -61,6 +63,17 @@ export default function LeadDetailPage({ params }: PageProps) {
   const [auditError, setAuditError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [copiedDraftId, setCopiedDraftId] = useState<string | null>(null);
+
+  // Live Website Email Crawler state
+  const [isCrawling, setIsCrawling] = useState(false);
+  const [crawlResult, setCrawlResult] = useState<{
+    emails: string[];
+    primaryEmail: string | null;
+    emailSource: string | null;
+    scannedPages: string[];
+    isFallback: boolean;
+  } | null>(null);
+  const [crawlFeedback, setCrawlFeedback] = useState<string | null>(null);
 
   // Editable fields
   const [leadStatus, setLeadStatus] = useState<LeadStatus>('New');
@@ -210,6 +223,40 @@ export default function LeadDetailPage({ params }: PageProps) {
     }
   };
 
+  const handleCrawlEmail = async () => {
+    if (!lead || !lead.website) return;
+    setIsCrawling(true);
+    setCrawlFeedback('Connecting to contractor website & scanning contact pages for real email...');
+    try {
+      const res = await fetch(`/api/leads/${id}/crawl`, { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Crawler failed');
+
+      const crawler = json.data.crawler;
+      setCrawlResult(crawler);
+      if (crawler.primaryEmail) {
+        setEmail(crawler.primaryEmail);
+        setCrawlFeedback(
+          `Extracted ${crawler.emails.length} email(s)! Set primary to ${crawler.primaryEmail} (${
+            crawler.emailSource === 'mailto'
+              ? 'mailto: link'
+              : crawler.emailSource === 'contact_page'
+              ? '/contact page'
+              : 'page text'
+          })`
+        );
+      } else {
+        setCrawlFeedback('Scan completed. No direct email address detected in website HTML.');
+      }
+      await fetchLeadAndAudits();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Crawler error';
+      setCrawlFeedback(`Crawler error: ${msg}`);
+    } finally {
+      setIsCrawling(false);
+    }
+  };
+
   const handleCopyDraft = (text: string, draftId: string) => {
     navigator.clipboard.writeText(text);
     setCopiedDraftId(draftId);
@@ -323,6 +370,20 @@ export default function LeadDetailPage({ params }: PageProps) {
         </div>
 
         <div className="flex items-center gap-2">
+          {lead.website && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleCrawlEmail}
+              isLoading={isCrawling}
+              className="gap-2 text-xs border-blue-500/40 text-blue-400 hover:bg-blue-950/30"
+              title="Scrapes contractor's live website HTML (footer & /contact page) to find real email"
+            >
+              <Mail className="h-4 w-4 text-blue-400" />
+              {isCrawling ? 'Crawling...' : 'Crawl Real Email'}
+            </Button>
+          )}
+
           {lead.website && (
             <Button
               variant="outline"
@@ -896,6 +957,77 @@ export default function LeadDetailPage({ params }: PageProps) {
                   placeholder="e.g. (555) 123-4567"
                 />
               </div>
+
+              {/* Live Website Email Crawler Widget */}
+              {website && (
+                <div className="rounded-xl border border-blue-500/30 bg-blue-950/20 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 rounded-lg bg-blue-950 border border-blue-800 text-blue-400">
+                        <Mail className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                          Live Website Email Crawler
+                          <span className="text-[10px] px-1.5 py-0.5 rounded font-mono uppercase bg-blue-950 text-blue-400 border border-blue-800">
+                            Live HTML
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                          Scans contractor website footer, mailto: tags, and /contact page
+                        </p>
+                      </div>
+                    </div>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleCrawlEmail}
+                      isLoading={isCrawling}
+                      className="text-xs gap-1.5 border-blue-500/40 text-blue-300 hover:bg-blue-950/40 shrink-0"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${isCrawling ? 'animate-spin' : ''}`} />
+                      {isCrawling ? 'Scanning...' : 'Scan Website'}
+                    </Button>
+                  </div>
+
+                  {crawlFeedback && (
+                    <div className="text-[11px] px-3 py-2 rounded-lg bg-slate-900/90 border border-slate-800 text-slate-300 flex items-center justify-between">
+                      <span>{crawlFeedback}</span>
+                      {crawlResult?.scannedPages && crawlResult.scannedPages.length > 0 && (
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0 ml-2">
+                          Scanned {crawlResult.scannedPages.length} page(s)
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {crawlResult && crawlResult.emails.length > 1 && (
+                    <div className="space-y-1.5 pt-1">
+                      <span className="text-[10px] text-slate-400 font-medium block">
+                        All candidate emails found on website:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {crawlResult.emails.map((candidate) => (
+                          <button
+                            key={candidate}
+                            type="button"
+                            onClick={() => setEmail(candidate)}
+                            className={`text-[10px] font-mono px-2 py-0.5 rounded border transition-colors ${
+                              email === candidate
+                                ? 'bg-emerald-950 border-emerald-500 text-emerald-300 font-bold'
+                                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            {candidate} {email === candidate ? '✓ Active' : 'Use'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div>
                 <Input

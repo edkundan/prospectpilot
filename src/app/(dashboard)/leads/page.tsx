@@ -1,0 +1,516 @@
+'use client';
+
+import React, { useEffect, useState, useCallback } from 'react';
+import Link from 'next/link';
+import {
+  Users,
+  Search,
+  Plus,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Building2,
+  AlertCircle,
+  RefreshCw,
+  Mail,
+  Copy,
+  Check,
+  FileSpreadsheet,
+  Share2,
+  Sparkles,
+  Star,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { ScoreIndicator } from '@/components/ui/score-indicator';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { LeadModal } from '@/components/leads/lead-modal';
+import { ExportModal } from '@/components/leads/export-modal';
+import { Campaign, Lead } from '@/types';
+
+export default function LeadsPage() {
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
+  const [totalPages, setTotalPages] = useState(1);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Filters
+  const [search, setSearch] = useState('');
+  const [selectedCampaign, setSelectedCampaign] = useState('');
+  const [selectedStatus, setSelectedStatus] = useState<string>('');
+  const [sortBy, setSortBy] = useState<'created_at' | 'lead_score' | 'business_name'>('created_at');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+
+  // Modal
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
+
+  const handleCopyEmail = (emailStr: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    navigator.clipboard.writeText(emailStr);
+    setCopiedEmail(emailStr);
+    setTimeout(() => setCopiedEmail(null), 2000);
+  };
+
+  // Fetch campaigns for filter dropdown
+  useEffect(() => {
+    fetch('/api/campaigns')
+      .then((res) => res.json())
+      .then((json) => {
+        if (json.success) setCampaigns(json.data || []);
+      })
+      .catch((err) => console.error(err));
+  }, []);
+
+  const fetchLeads = useCallback(async () => {
+    try {
+      setIsLoading(true);
+      setError(null);
+
+      const params = new URLSearchParams();
+      params.set('page', String(page));
+      params.set('pageSize', String(pageSize));
+      if (search.trim()) params.set('search', search.trim());
+      if (selectedCampaign) params.set('campaign_id', selectedCampaign);
+      if (selectedStatus) params.set('lead_status', selectedStatus);
+      params.set('sortBy', sortBy);
+      params.set('sortOrder', sortOrder);
+
+      const res = await fetch(`/api/leads?${params.toString()}`);
+      const json = await res.json();
+
+      if (!res.ok) throw new Error(json.error || 'Failed to fetch leads');
+
+      setLeads(json.data.data || []);
+      setTotal(json.data.total || 0);
+      setTotalPages(json.data.totalPages || 1);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Error fetching leads';
+      console.error(err);
+      setError(msg);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [page, pageSize, search, selectedCampaign, selectedStatus, sortBy, sortOrder]);
+
+  useEffect(() => {
+    fetchLeads();
+  }, [fetchLeads]);
+
+  useEffect(() => {
+    const handleLeadCreated = () => fetchLeads();
+    window.addEventListener('lead-created', handleLeadCreated);
+    return () => window.removeEventListener('lead-created', handleLeadCreated);
+  }, [fetchLeads]);
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setPage(1);
+    fetchLeads();
+  };
+
+  const statusOptions = [
+    { label: 'All Statuses', value: '' },
+    { label: 'New', value: 'New' },
+    { label: 'Analyzing', value: 'Analyzing' },
+    { label: 'Qualified', value: 'Qualified' },
+    { label: 'Contacted', value: 'Contacted' },
+    { label: 'Interested', value: 'Interested' },
+    { label: 'Not Interested', value: 'Not Interested' },
+    { label: 'Converted', value: 'Converted' },
+    { label: 'Disqualified', value: 'Disqualified' },
+  ];
+
+  const campaignFilterOptions = [
+    { label: 'All Campaigns', value: '' },
+    ...campaigns.map((c) => ({ label: c.name, value: c.id })),
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
+            <Users className="h-6 w-6 text-emerald-400" />
+            HVAC Contractor Leads
+          </h1>
+          <p className="text-sm text-slate-400 mt-1">
+            Real prospect database with domain deduplication and qualification scores.
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={fetchLeads}
+            disabled={isLoading}
+            className="text-xs gap-1.5"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIsExportModalOpen(true)}
+            className="text-xs gap-1.5 border-emerald-800/60 bg-emerald-950/20 text-emerald-400 hover:bg-emerald-950/40"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" />
+            Export to Excel
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => setIsAddModalOpen(true)}
+            className="gap-1.5 shadow-md shadow-emerald-950/40 text-xs"
+          >
+            <Plus className="h-4 w-4" />
+            Add Manual Lead
+          </Button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl bg-rose-950/40 border border-rose-800/60 p-4 flex items-center gap-3 text-rose-300 text-sm">
+          <AlertCircle className="h-5 w-5 shrink-0" />
+          <span>{error}</span>
+          <Button variant="outline" size="sm" onClick={fetchLeads} className="ml-auto text-xs">
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {/* Filter and Search Bar */}
+      <Card className="p-4 bg-[#0c1322]">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <form onSubmit={handleSearchSubmit} className="relative md:col-span-2">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+            <input
+              type="text"
+              placeholder="Search by business name, domain, city, or phone..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full rounded-lg border border-slate-800 bg-slate-900/90 pl-9 pr-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500/80 focus:outline-none"
+            />
+          </form>
+
+          <div>
+            <select
+              value={selectedStatus}
+              onChange={(e) => {
+                setSelectedStatus(e.target.value);
+                setPage(1);
+              }}
+              className="w-full rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-slate-200 focus:border-emerald-500/80 focus:outline-none cursor-pointer"
+            >
+              {statusOptions.map((opt) => (
+                <option key={opt.value} value={opt.value} className="bg-slate-900">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <select
+              value={selectedCampaign}
+              onChange={(e) => {
+                setSelectedCampaign(e.target.value);
+                setPage(1);
+              }}
+              className="w-full rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-slate-200 focus:border-emerald-500/80 focus:outline-none cursor-pointer"
+            >
+              {campaignFilterOptions.map((opt) => (
+                <option key={opt.value} value={opt.value} className="bg-slate-900">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </Card>
+
+      {/* Leads Table */}
+      <Card className="p-0 overflow-hidden">
+        {isLoading ? (
+          <div className="py-20 text-center text-xs text-slate-500 animate-pulse">
+            Querying workspace database...
+          </div>
+        ) : leads.length === 0 ? (
+          <div className="py-16 text-center border-dashed border-slate-800">
+            <Building2 className="mx-auto h-10 w-10 text-slate-600 mb-2" />
+            <h4 className="text-sm font-semibold text-slate-200">No leads match your filter</h4>
+            <p className="text-xs text-slate-400 mt-1 mb-5 max-w-sm mx-auto">
+              Register new contractors manually or clear active search criteria to view existing records.
+            </p>
+            <Button size="sm" onClick={() => setIsAddModalOpen(true)} className="text-xs gap-1.5">
+              <Plus className="h-3.5 w-3.5" />
+              Add First Lead
+            </Button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300">
+              <thead className="border-b border-slate-800 bg-slate-900/80 uppercase tracking-wider text-[11px] text-slate-400 select-none">
+                <tr>
+                  <th className="px-5 py-3.5">
+                    <button
+                      onClick={() => {
+                        setSortBy('business_name');
+                        setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+                      }}
+                      className="flex items-center gap-1.5 hover:text-slate-200 cursor-pointer"
+                    >
+                      Business & Domain
+                      <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </th>
+                  <th className="px-4 py-3.5">Contact & Email</th>
+                  <th className="px-4 py-3.5">
+                    <div className="flex items-center gap-1 text-slate-300">
+                      <Share2 className="h-3 w-3 text-blue-400" />
+                      Social & Followers
+                    </div>
+                  </th>
+                  <th className="px-4 py-3.5">
+                    <div className="flex items-center gap-1 text-slate-300">
+                      <Sparkles className="h-3 w-3 text-amber-400" />
+                      Services to Pitch
+                    </div>
+                  </th>
+                  <th className="px-4 py-3.5">
+                    <button
+                      onClick={() => {
+                        setSortBy('lead_score');
+                        setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+                      }}
+                      className="flex items-center gap-1.5 hover:text-slate-200 cursor-pointer"
+                    >
+                      Score
+                      <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-4 py-3.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {leads.map((lead) => {
+                  const social = lead.social_presence;
+                  const services = lead.recommended_services || [];
+
+                  return (
+                    <tr
+                      key={lead.id}
+                      className="hover:bg-slate-900/50 transition-colors group"
+                    >
+                      <td className="px-5 py-3.5 max-w-[220px]">
+                        <div className="font-semibold text-slate-100 group-hover:text-emerald-400 transition-colors truncate">
+                          <Link href={`/leads/${lead.id}`} title={lead.business_name}>
+                            {lead.business_name}
+                          </Link>
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 mt-0.5">
+                          {lead.website ? (
+                            <a
+                              href={lead.website.startsWith('http') ? lead.website : `https://${lead.website}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="hover:underline flex items-center gap-1 text-slate-400 hover:text-slate-200 truncate max-w-[190px]"
+                            >
+                              {lead.normalized_domain || lead.website}
+                              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                            </a>
+                          ) : (
+                            <span className="text-slate-600">No domain provided</span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {lead.category} • {lead.city ? `${lead.city}, ` : ''}{lead.state || lead.country}
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3.5 space-y-1 min-w-[200px]">
+                        <div className="text-slate-200 font-medium">{lead.phone || '—'}</div>
+                        {lead.email ? (
+                          <div className="flex items-center gap-1.5 group/email">
+                            <a
+                              href={`mailto:${lead.email}`}
+                              className="flex items-center gap-1 text-[11px] text-emerald-400 hover:text-emerald-300 hover:underline font-mono"
+                              title={`Send email to ${lead.email}`}
+                            >
+                              <Mail className="h-3 w-3 shrink-0" />
+                              <span className="truncate max-w-[150px]">{lead.email}</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={(e) => handleCopyEmail(lead.email!, e)}
+                              className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
+                              title="Copy email to clipboard"
+                            >
+                              {copiedEmail === lead.email ? (
+                                <Check className="h-3 w-3 text-emerald-400" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="text-[10px] text-slate-500 italic">No email on file</div>
+                        )}
+                      </td>
+
+                      {/* Social Media Presence & Followers */}
+                      <td className="px-4 py-3.5 min-w-[190px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {social?.facebook && (
+                            <a
+                              href={social.facebook.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-950/40 text-blue-300 border border-blue-900/40 hover:bg-blue-900/40 text-[10px] transition-colors"
+                              title={`Facebook: ${social.facebook.followers?.toLocaleString()} followers`}
+                            >
+                              <span className="font-bold">f</span>
+                              <span>{social.facebook.followers ? `${(social.facebook.followers / 1000).toFixed(1)}k` : 'Page'}</span>
+                            </a>
+                          )}
+                          {social?.instagram && (
+                            <a
+                              href={social.instagram.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-pink-950/40 text-pink-300 border border-pink-900/40 hover:bg-pink-900/40 text-[10px] transition-colors"
+                              title={`Instagram: ${social.instagram.followers?.toLocaleString()} followers`}
+                            >
+                              <span className="font-bold">IG</span>
+                              <span>{social.instagram.followers ? `${(social.instagram.followers / 1000).toFixed(1)}k` : 'Profile'}</span>
+                            </a>
+                          )}
+                          {social?.google && (
+                            <a
+                              href={social.google.placeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-950/40 text-amber-300 border border-amber-900/40 hover:bg-amber-900/40 text-[10px] transition-colors"
+                              title={`Google Reviews: ${social.google.rating} stars (${social.google.reviewsCount} reviews)`}
+                            >
+                              <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+                              <span>{social.google.rating} ({social.google.reviewsCount})</span>
+                            </a>
+                          )}
+                          {social?.linkedin && (
+                            <a
+                              href={social.linkedin.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-950/40 text-sky-300 border border-sky-900/40 hover:bg-sky-900/40 text-[10px] transition-colors"
+                              title={`LinkedIn: ${social.linkedin.followers} followers`}
+                            >
+                              <span className="font-bold">in</span>
+                              <span>{social.linkedin.followers || 'Biz'}</span>
+                            </a>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Services We Can Pitch */}
+                      <td className="px-4 py-3.5 max-w-[240px]">
+                        <div className="space-y-1">
+                          {services.slice(0, 2).map((svc, i) => (
+                            <div
+                              key={i}
+                              className="text-[10px] truncate text-slate-300 bg-slate-900 px-2 py-0.5 rounded border border-slate-800 flex items-center gap-1"
+                              title={svc}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                              <span className="truncate">{svc}</span>
+                            </div>
+                          ))}
+                          {services.length > 2 && (
+                            <span className="text-[10px] text-slate-500 pl-1">
+                              +{services.length - 2} more services
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        <ScoreIndicator score={lead.lead_score} size="sm" showLabel />
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        <StatusBadge status={lead.lead_status} size="sm" />
+                      </td>
+
+                      <td className="px-5 py-3.5 text-right">
+                        <Link href={`/leads/${lead.id}`}>
+                          <Button variant="outline" size="sm" className="h-7 text-xs text-slate-300 hover:text-emerald-300">
+                            Inspect
+                          </Button>
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Pagination footer */}
+        {total > 0 && (
+          <div className="flex items-center justify-between px-5 py-3.5 border-t border-slate-800 bg-slate-900/60 text-xs text-slate-400">
+            <div>
+              Showing <span className="text-slate-200 font-mono">{(page - 1) * pageSize + 1}</span> to{' '}
+              <span className="text-slate-200 font-mono">{Math.min(page * pageSize, total)}</span> of{' '}
+              <span className="text-slate-200 font-mono font-medium">{total}</span> leads
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPage((p) => Math.max(p - 1, 1))}
+                disabled={page <= 1}
+                className="h-7 px-2.5 text-xs"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" /> Previous
+              </Button>
+              <span className="text-xs font-mono text-slate-300 px-2">
+                Page {page} of {totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
+                disabled={page >= totalPages}
+                className="h-7 px-2.5 text-xs"
+              >
+                Next <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      <LeadModal
+        isOpen={isAddModalOpen}
+        onClose={() => setIsAddModalOpen(false)}
+        onSuccess={() => fetchLeads()}
+        campaigns={campaigns}
+      />
+
+      <ExportModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+      />
+    </div>
+  );
+}

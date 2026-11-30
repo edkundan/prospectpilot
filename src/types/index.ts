@@ -86,6 +86,7 @@ export interface Lead {
   created_at: string;
   updated_at: string;
   social_presence?: SocialPresence | null;
+  contact_page_url?: string | null;
   recommended_services?: string[];
   recommended_service_details?: AgencyServiceRecommendation[];
   campaign?: {

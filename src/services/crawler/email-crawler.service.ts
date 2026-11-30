@@ -119,23 +119,62 @@ export class EmailCrawlerService {
   }
 
   /**
-   * Extracts mailto links and regex matches from an HTML string.
+   * Decodes Cloudflare obfuscated email hex string (data-cfemail).
+   */
+  static decodeCfEmail(encoded: string): string | null {
+    try {
+      const hex = encoded.trim();
+      if (hex.length < 4) return null;
+      const key = parseInt(hex.substring(0, 2), 16);
+      let email = '';
+      for (let i = 2; i < hex.length; i += 2) {
+        const charCode = parseInt(hex.substring(i, i + 2), 16) ^ key;
+        email += String.fromCharCode(charCode);
+      }
+      return this.cleanEmail(email);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Extracts mailto links, Cloudflare emails, JSON-LD emails, and regex matches from an HTML string.
    */
   static extractEmailsFromHtml(html: string): { mailtoEmails: string[]; textEmails: string[] } {
     const mailtoEmails = new Set<string>();
     const textEmails = new Set<string>();
 
+    // Decode common HTML entities used to hide emails
+    const decodedHtml = html
+      .replace(/&#64;|&#x40;|&commat;/gi, '@')
+      .replace(/&#46;|&#x2e;/gi, '.')
+      .replace(/\\u0040/gi, '@');
+
     // 1. mailto: links (highest reliability)
-    const mailtoRegex = /href=["']mailto:([^"'?#\s]+)/gi;
+    const mailtoRegex = /href=["']\s*mailto:([^"'?#\s]+)/gi;
     let match: RegExpExecArray | null;
-    while ((match = mailtoRegex.exec(html)) !== null) {
+    while ((match = mailtoRegex.exec(decodedHtml)) !== null) {
       const cleaned = this.cleanEmail(match[1]);
       if (cleaned) mailtoEmails.add(cleaned);
     }
 
-    // 2. Visible text / attributes regex
+    // 2. Cloudflare data-cfemail="..."
+    const cfRegex = /data-cfemail=["']([0-9a-fA-F]+)["']/gi;
+    while ((match = cfRegex.exec(decodedHtml)) !== null) {
+      const decoded = this.decodeCfEmail(match[1]);
+      if (decoded) mailtoEmails.add(decoded);
+    }
+
+    // 3. JSON-LD "email" property
+    const jsonLdEmailRegex = /"email"\s*:\s*"([^"]+)"/gi;
+    while ((match = jsonLdEmailRegex.exec(decodedHtml)) !== null) {
+      const cleaned = this.cleanEmail(match[1]);
+      if (cleaned) mailtoEmails.add(cleaned);
+    }
+
+    // 4. Visible text / attributes regex
     const emailRegex = /\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/gi;
-    while ((match = emailRegex.exec(html)) !== null) {
+    while ((match = emailRegex.exec(decodedHtml)) !== null) {
       const cleaned = this.cleanEmail(match[0]);
       if (cleaned && !mailtoEmails.has(cleaned)) {
         textEmails.add(cleaned);
@@ -149,66 +188,87 @@ export class EmailCrawlerService {
   }
 
   /**
-   * Extracts authentic social media profile links from HTML href attributes.
+   * Extracts authentic social media profile links from HTML href attributes and JSON-LD sameAs.
    */
   static extractSocialLinks(html: string, baseUrl: string): CrawledEmailResult['socialLinks'] {
     const socialLinks: CrawledEmailResult['socialLinks'] = {};
+    const candidates: string[] = [];
 
-    // Search for all anchor hrefs
+    // 1. Collect all anchor hrefs
     const hrefRegex = /href=["']([^"']+)["']/gi;
     let match: RegExpExecArray | null;
-
     while ((match = hrefRegex.exec(html)) !== null) {
-      const href = match[1].trim();
+      candidates.push(match[1].trim());
+    }
 
-      // Facebook (ignore share dialogs)
+    // 2. Collect URLs from JSON-LD sameAs or embedded JSON
+    const socialUrlRegex = /https?:\/\/(?:www\.)?(?:facebook\.com|fb\.com|instagram\.com|linkedin\.com|twitter\.com|x\.com|youtube\.com)\/[^\s"'<>\\]+/gi;
+    while ((match = socialUrlRegex.exec(html)) !== null) {
+      candidates.push(match[0].trim());
+    }
+
+    const cleanSocialUrl = (raw: string): string => {
+      const withProto = raw.startsWith('http') ? raw : `https://${raw.replace(/^\/\//, '')}`;
+      try {
+        const u = new URL(withProto);
+        // Strip tracking params like ?igshid=..., ?fbclid=...
+        u.searchParams.delete('igshid');
+        u.searchParams.delete('fbclid');
+        u.searchParams.delete('utm_source');
+        u.searchParams.delete('utm_medium');
+        return u.toString().replace(/\/$/, '');
+      } catch {
+        return withProto;
+      }
+    };
+
+    for (const href of candidates) {
+      // Facebook (ignore share dialogs, pixel, plugins, policies)
       if (
-        /facebook\.com/i.test(href) &&
-        !/sharer|share\.php|intent|plugins|tr\?/i.test(href) &&
+        /(?:facebook\.com|fb\.com)\/[a-zA-Z0-9._-]+/i.test(href) &&
+        !/sharer|share\.php|intent|plugins|tr\?|policies|help|dialog|login|groups\/?/i.test(href) &&
         !socialLinks.facebook
       ) {
-        socialLinks.facebook = href.startsWith('http') ? href : `https://${href}`;
+        socialLinks.facebook = cleanSocialUrl(href);
       }
 
-      // Instagram
+      // Instagram (ignore post/reel/explore links when looking for profile)
       if (
-        /instagram\.com/i.test(href) &&
-        !/intent|share/i.test(href) &&
+        /instagram\.com\/[a-zA-Z0-9._]+/i.test(href) &&
+        !/intent|share|\/p\/|\/reel\/|\/explore\//i.test(href) &&
         !socialLinks.instagram
       ) {
-        socialLinks.instagram = href.startsWith('http') ? href : `https://${href}`;
+        socialLinks.instagram = cleanSocialUrl(href);
       }
 
       // LinkedIn (company or business profile)
       if (
-        /linkedin\.com\/(company|in)\//i.test(href) &&
+        /linkedin\.com\/(company|in)\/[a-zA-Z0-9._-]+/i.test(href) &&
         !/shareArticle|sharing/i.test(href) &&
         !socialLinks.linkedin
       ) {
-        socialLinks.linkedin = href.startsWith('http') ? href : `https://${href}`;
+        socialLinks.linkedin = cleanSocialUrl(href);
       }
 
       // Twitter / X
       if (
-        /(?:twitter|x)\.com\//i.test(href) &&
-        !/intent\/tweet|share/i.test(href) &&
+        /(?:twitter|x)\.com\/[a-zA-Z0-9_]+/i.test(href) &&
+        !/intent\/tweet|share|home|search/i.test(href) &&
         !socialLinks.twitter
       ) {
-        socialLinks.twitter = href.startsWith('http') ? href : `https://${href}`;
+        socialLinks.twitter = cleanSocialUrl(href);
       }
 
       // YouTube
       if (
-        /youtube\.com\/(channel|c|user|@)/i.test(href) &&
+        /youtube\.com\/(channel|c|user|@)[a-zA-Z0-9._-]+/i.test(href) &&
         !socialLinks.youtube
       ) {
-        socialLinks.youtube = href.startsWith('http') ? href : `https://${href}`;
+        socialLinks.youtube = cleanSocialUrl(href);
       }
     }
 
-    // Suppress unused baseUrl warning if needed
     if (!baseUrl) return socialLinks;
-
     return socialLinks;
   }
 
@@ -218,24 +278,40 @@ export class EmailCrawlerService {
   static findContactPageUrl(html: string, baseUrl: string): string | null {
     try {
       const parsedBase = new URL(baseUrl);
-      const contactRegex = /href=["']([^"']*(?:contact|about-us|about)[^"']*)["']/gi;
+      const contactMatches: string[] = [];
+      const aboutMatches: string[] = [];
+
+      const hrefRegex = /href=["']([^"']+)["']/gi;
       let match: RegExpExecArray | null;
 
-      while ((match = contactRegex.exec(html)) !== null) {
+      while ((match = hrefRegex.exec(html)) !== null) {
         const pathOrUrl = match[1].trim();
-        // Skip javascript:, mailto:, tel:, #
         if (/^(javascript:|mailto:|tel:|#)/i.test(pathOrUrl)) continue;
 
-        try {
-          const resolved = new URL(pathOrUrl, parsedBase.origin);
-          // Only follow links on the exact same domain
-          if (resolved.hostname === parsedBase.hostname) {
-            return resolved.toString();
+        const lower = pathOrUrl.toLowerCase();
+        if (lower.includes('contact') || lower.includes('get-in-touch') || lower.includes('schedule')) {
+          try {
+            const resolved = new URL(pathOrUrl, parsedBase.origin);
+            if (resolved.hostname.replace(/^www\./, '') === parsedBase.hostname.replace(/^www\./, '')) {
+              contactMatches.push(resolved.toString());
+            }
+          } catch {
+            // ignore
           }
-        } catch {
-          // ignore malformed URLs
+        } else if (lower.includes('about')) {
+          try {
+            const resolved = new URL(pathOrUrl, parsedBase.origin);
+            if (resolved.hostname.replace(/^www\./, '') === parsedBase.hostname.replace(/^www\./, '')) {
+              aboutMatches.push(resolved.toString());
+            }
+          } catch {
+            // ignore
+          }
         }
       }
+
+      if (contactMatches.length > 0) return contactMatches[0];
+      if (aboutMatches.length > 0) return aboutMatches[0];
     } catch {
       // ignore
     }
@@ -294,7 +370,8 @@ export class EmailCrawlerService {
    */
   static async crawlWebsite(
     rawUrl: string,
-    businessName: string = 'Contractor'
+    businessName: string = 'Contractor',
+    options?: { disableFallback?: boolean }
   ): Promise<CrawledEmailResult> {
     if (!rawUrl) {
       return {
@@ -350,8 +427,9 @@ export class EmailCrawlerService {
           method: 'GET',
           headers: {
             'User-Agent':
-              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 ProspectPilot-Crawler/1.0',
-            Accept: 'text/html,application/xhtml+xml',
+              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
           },
           signal: controller.signal,
           redirect: 'follow',
@@ -366,11 +444,10 @@ export class EmailCrawlerService {
       }
     };
 
-    // 1. Scan Homepage
-    const homepageHtml = await fetchPage(urlObj.origin);
-
-    if (homepageHtml) {
-      const { mailtoEmails, textEmails } = this.extractEmailsFromHtml(homepageHtml);
+    // 1. Scan exact target URL first (important for multi-location branch URLs like /austin-tx)
+    const primaryHtml = await fetchPage(normalizedUrl);
+    if (primaryHtml) {
+      const { mailtoEmails, textEmails } = this.extractEmailsFromHtml(primaryHtml);
       mailtoEmails.forEach((e) => {
         allMailtoEmails.add(e);
         allDiscoveredEmails.add(e);
@@ -383,30 +460,53 @@ export class EmailCrawlerService {
         emailSource = 'page_body';
       }
 
-      socialLinks = this.extractSocialLinks(homepageHtml, urlObj.origin);
+      socialLinks = this.extractSocialLinks(primaryHtml, urlObj.origin);
 
-      // Check if there is a /contact link on the homepage
-      const foundContact = this.findContactPageUrl(homepageHtml, urlObj.origin);
+      const foundContact = this.findContactPageUrl(primaryHtml, urlObj.origin);
       if (foundContact) {
         contactPageUrl = foundContact;
       }
     }
 
-    // 2. If no mailto email found on homepage, try the contact page
-    if (allMailtoEmails.size === 0) {
+    // Also check root origin if normalizedUrl had a sub-path and we still need emails/socials/contact
+    if (normalizedUrl !== urlObj.origin && (allMailtoEmails.size === 0 || !contactPageUrl)) {
+      const rootHtml = await fetchPage(urlObj.origin);
+      if (rootHtml) {
+        const { mailtoEmails, textEmails } = this.extractEmailsFromHtml(rootHtml);
+        mailtoEmails.forEach((e) => {
+          allMailtoEmails.add(e);
+          allDiscoveredEmails.add(e);
+        });
+        textEmails.forEach((e) => allDiscoveredEmails.add(e));
+
+        const rootSocials = this.extractSocialLinks(rootHtml, urlObj.origin);
+        socialLinks = { ...rootSocials, ...socialLinks };
+
+        if (!contactPageUrl) {
+          const foundContact = this.findContactPageUrl(rootHtml, urlObj.origin);
+          if (foundContact) contactPageUrl = foundContact;
+        }
+      }
+    }
+
+    // 2. If no mailto email found yet (or no contactPageUrl yet), scan contact pages
+    if (allMailtoEmails.size === 0 || !contactPageUrl) {
       const candidateContactUrls = contactPageUrl
-        ? [contactPageUrl]
+        ? [contactPageUrl, `${urlObj.origin}/contact`, `${urlObj.origin}/contact-us`]
         : [
             `${urlObj.origin}/contact`,
             `${urlObj.origin}/contact-us`,
+            `${urlObj.origin}/get-a-quote`,
             `${urlObj.origin}/about-us`,
           ];
 
-      for (const pageToScan of candidateContactUrls) {
+      for (const pageToScan of Array.from(new Set(candidateContactUrls))) {
         if (scannedPages.includes(pageToScan)) continue;
         const contactHtml = await fetchPage(pageToScan);
         if (contactHtml) {
-          contactPageUrl = pageToScan;
+          if (!contactPageUrl || pageToScan.includes('contact')) {
+            contactPageUrl = pageToScan;
+          }
           const { mailtoEmails, textEmails } = this.extractEmailsFromHtml(contactHtml);
           mailtoEmails.forEach((e) => {
             allMailtoEmails.add(e);
@@ -420,7 +520,7 @@ export class EmailCrawlerService {
 
           if (mailtoEmails.length > 0) {
             emailSource = 'contact_page';
-            break; // Found high-value contact email, stop scanning
+            break;
           }
         }
       }
@@ -433,7 +533,22 @@ export class EmailCrawlerService {
 
     // If website was unreachable (e.g., local sandbox domain or DNS timeout)
     if (emailsList.length === 0 && scannedPages.length === 0) {
-      // Deterministic contractor fallback email based on clean domain
+      if (options?.disableFallback) {
+        return {
+          url: normalizedUrl,
+          success: false,
+          emails: [],
+          primaryEmail: null,
+          emailSource: null,
+          socialLinks: {},
+          contactPageUrl,
+          scannedPages: [],
+          isFallback: false,
+          error: 'Website did not respond or blocked direct HTML fetch.',
+        };
+      }
+
+      // Deterministic contractor fallback email based on clean domain (for sandbox/test mode)
       const fallbackEmail = `info@${hostDomain}`;
 
       return {

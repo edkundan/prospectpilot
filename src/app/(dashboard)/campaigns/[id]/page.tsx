@@ -436,6 +436,20 @@ export default function CampaignDetailPage() {
                                 )}
                               </button>
                             </div>
+                          ) : lead.website ? (
+                            <a
+                              href={
+                                lead.contact_page_url ||
+                                (lead.website.startsWith('http') ? lead.website : `https://${lead.website}`)
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/40 text-emerald-300 border border-emerald-800/50 hover:bg-emerald-900/40 text-[10px] transition-colors"
+                              title={lead.contact_page_url ? `Open Contact Us Page: ${lead.contact_page_url}` : 'Open Contractor Website'}
+                            >
+                              <span>{lead.contact_page_url ? 'Contact Us Page' : 'Website Contact'}</span>
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
                           ) : (
                             <span className="text-[10px] text-slate-500 italic">No email</span>
                           )}
@@ -453,10 +467,16 @@ export default function CampaignDetailPage() {
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-950/40 text-blue-300 border border-blue-900/40 hover:bg-blue-900/40 text-[10px] transition-colors"
-                                title={`Facebook: ${social.facebook.followers?.toLocaleString()} followers`}
+                                title={`Facebook${social.facebook.followers ? `: ${social.facebook.followers.toLocaleString()} followers` : ''}`}
                               >
                                 <span className="font-bold">f</span>
-                                <span>{social.facebook.followers ? `${(social.facebook.followers / 1000).toFixed(1)}k` : 'Page'}</span>
+                                <span>
+                                  {social.facebook.followers && social.facebook.followers > 0
+                                    ? social.facebook.followers >= 1000
+                                      ? `${(social.facebook.followers / 1000).toFixed(1)}k`
+                                      : social.facebook.followers
+                                    : 'Page'}
+                                </span>
                               </a>
                             )}
                             {social?.instagram && (
@@ -465,13 +485,19 @@ export default function CampaignDetailPage() {
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-pink-950/40 text-pink-300 border border-pink-900/40 hover:bg-pink-900/40 text-[10px] transition-colors"
-                                title={`Instagram: ${social.instagram.followers?.toLocaleString()} followers`}
+                                title={`Instagram${social.instagram.followers ? `: ${social.instagram.followers.toLocaleString()} followers` : ''}`}
                               >
                                 <span className="font-bold">IG</span>
-                                <span>{social.instagram.followers ? `${(social.instagram.followers / 1000).toFixed(1)}k` : 'Profile'}</span>
+                                <span>
+                                  {social.instagram.followers && social.instagram.followers > 0
+                                    ? social.instagram.followers >= 1000
+                                      ? `${(social.instagram.followers / 1000).toFixed(1)}k`
+                                      : social.instagram.followers
+                                    : 'Profile'}
+                                </span>
                               </a>
                             )}
-                            {social?.google && (
+                            {social?.google && (social.google.rating > 0 || social.google.placeUrl) && (
                               <a
                                 href={social.google.placeUrl}
                                 target="_blank"
@@ -480,7 +506,11 @@ export default function CampaignDetailPage() {
                                 title={`Google Reviews: ${social.google.rating} stars (${social.google.reviewsCount} reviews)`}
                               >
                                 <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
-                                <span>{social.google.rating} ({social.google.reviewsCount})</span>
+                                <span>
+                                  {social.google.rating > 0
+                                    ? `${social.google.rating} (${social.google.reviewsCount})`
+                                    : 'Maps'}
+                                </span>
                               </a>
                             )}
                           </div>

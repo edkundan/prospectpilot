@@ -158,6 +158,8 @@ export class DiscoveryService {
               const hasRealSocialOrRating =
                 meta.googleRating != null ||
                 meta.googlePlaceUrl != null ||
+                meta.contactPageUrl != null ||
+                meta.instagramFollowers != null ||
                 (meta.socialLinks && Object.keys(meta.socialLinks as object).length > 0);
 
               const realDataNote = hasRealSocialOrRating
@@ -165,6 +167,8 @@ export class DiscoveryService {
                     googleRating: meta.googleRating ?? null,
                     googleReviewsCount: meta.googleReviewsCount ?? null,
                     googlePlaceUrl: meta.googlePlaceUrl ?? null,
+                    contactPageUrl: meta.contactPageUrl ?? null,
+                    instagramFollowers: meta.instagramFollowers ?? null,
                     socialLinks: meta.socialLinks ?? {},
                   })}[/REAL_DATA]`
                 : null;

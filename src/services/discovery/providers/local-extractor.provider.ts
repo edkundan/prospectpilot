@@ -57,6 +57,18 @@ function cleanWebsiteUrl(rawUrl: string | null): string | null {
   }
 }
 
+function parseFollowerCount(metaText: string | null | undefined): number | null {
+  if (!metaText) return null;
+  const match = metaText.match(/([\d.,]+)\s*([KkMm])?\s+Followers/i);
+  if (!match) return null;
+  const num = parseFloat(match[1].replace(/,/g, ''));
+  if (!Number.isFinite(num)) return null;
+  const suffix = (match[2] || '').toUpperCase();
+  if (suffix === 'K') return Math.round(num * 1000);
+  if (suffix === 'M') return Math.round(num * 1000000);
+  return Math.round(num);
+}
+
 function parseAddressParts(
   address: string | null,
   fallbackCity?: string | null,
@@ -269,73 +281,158 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
           // Skip individual place timeout and continue with remaining results
         }
       }
-    } finally {
-      await browser.close();
-    }
 
-    // Now crawl each real website in parallel chunks to extract live email + real social links
-    const records: RawBusinessRecord[] = [];
-    const chunkSize = 5;
+      // Now crawl each real website in parallel chunks to extract live email, contactPageUrl, and real social links
+      const records: RawBusinessRecord[] = [];
+      const chunkSize = 5;
 
-    for (let i = 0; i < scrapedPlaces.length; i += chunkSize) {
-      const chunk = scrapedPlaces.slice(i, i + chunkSize);
-      const crawledChunk = await Promise.all(
-        chunk.map(async (place) => {
-          let email: string | null = null;
-          let socialLinks: {
-            facebook?: string;
-            instagram?: string;
-            linkedin?: string;
-            twitter?: string;
-            youtube?: string;
-          } = {};
-          let websiteReachable = false;
+      for (let i = 0; i < scrapedPlaces.length; i += chunkSize) {
+        const chunk = scrapedPlaces.slice(i, i + chunkSize);
+        const crawledChunk = await Promise.all(
+          chunk.map(async (place) => {
+            let email: string | null = null;
+            let contactPageUrl: string | null = null;
+            let socialLinks: {
+              facebook?: string;
+              instagram?: string;
+              linkedin?: string;
+              twitter?: string;
+              youtube?: string;
+            } = {};
+            let websiteReachable = false;
 
-          if (place.website) {
+            if (place.website) {
+              try {
+                const crawl = await EmailCrawlerService.crawlWebsite(
+                  place.website,
+                  place.businessName,
+                  { disableFallback: true }
+                );
+                websiteReachable = crawl.success;
+                email = crawl.primaryEmail;
+                contactPageUrl = crawl.contactPageUrl || null;
+                socialLinks = crawl.socialLinks || {};
+              } catch {
+                websiteReachable = false;
+              }
+            }
+
+            return {
+              place,
+              email,
+              contactPageUrl,
+              socialLinks,
+              websiteReachable,
+            };
+          })
+        );
+
+        // Headless Chrome fallback for JS-rendered / Cloudflare sites + real Instagram follower count
+        for (const item of crawledChunk) {
+          if (item.place.website && (!item.email || !item.websiteReachable || Object.keys(item.socialLinks).length === 0)) {
             try {
-              const crawl = await EmailCrawlerService.crawlWebsite(place.website);
-              websiteReachable = crawl.success;
-              email = crawl.primaryEmail;
-              socialLinks = crawl.socialLinks || {};
+              await page.goto(item.place.website, { waitUntil: 'domcontentloaded', timeout: 10000 });
+              await new Promise((r) => setTimeout(r, 1200));
+              const renderedHtml = await page.content();
+              if (renderedHtml && renderedHtml.length > 200) {
+                item.websiteReachable = true;
+                const { mailtoEmails, textEmails } = EmailCrawlerService.extractEmailsFromHtml(renderedHtml);
+                const allEmails = [...mailtoEmails, ...textEmails];
+                if (!item.email && allEmails.length > 0) {
+                  let host = '';
+                  try {
+                    host = new URL(item.place.website).hostname.replace(/^www\./, '');
+                  } catch {
+                    // ignore
+                  }
+                  item.email = EmailCrawlerService.pickBestEmail(allEmails, host, mailtoEmails).primary;
+                }
+                const renderedSocials = EmailCrawlerService.extractSocialLinks(renderedHtml, item.place.website);
+                item.socialLinks = { ...renderedSocials, ...item.socialLinks };
+                if (!item.contactPageUrl) {
+                  item.contactPageUrl = EmailCrawlerService.findContactPageUrl(renderedHtml, item.place.website);
+                }
+
+                // If still no email and we have a contactPageUrl, scan the contact page in Chrome too
+                if (!item.email && item.contactPageUrl && item.contactPageUrl !== item.place.website) {
+                  try {
+                    await page.goto(item.contactPageUrl, { waitUntil: 'domcontentloaded', timeout: 8000 });
+                    await new Promise((r) => setTimeout(r, 800));
+                    const contactRenderedHtml = await page.content();
+                    const cExtracted = EmailCrawlerService.extractEmailsFromHtml(contactRenderedHtml);
+                    const cEmails = [...cExtracted.mailtoEmails, ...cExtracted.textEmails];
+                    if (cEmails.length > 0) {
+                      let host = '';
+                      try {
+                        host = new URL(item.place.website).hostname.replace(/^www\./, '');
+                      } catch {
+                        // ignore
+                      }
+                      item.email = EmailCrawlerService.pickBestEmail(cEmails, host, cExtracted.mailtoEmails).primary;
+                    }
+                    const cSocials = EmailCrawlerService.extractSocialLinks(contactRenderedHtml, item.place.website);
+                    item.socialLinks = { ...cSocials, ...item.socialLinks };
+                  } catch {
+                    // ignore contact page timeout
+                  }
+                }
+              }
             } catch {
-              websiteReachable = false;
+              // ignore site timeout in Chrome fallback
+            }
+          }
+
+          // Fetch real Instagram follower count if Instagram profile was found
+          let instagramFollowers: number | null = null;
+          if (item.socialLinks.instagram) {
+            try {
+              await page.goto(item.socialLinks.instagram, { waitUntil: 'domcontentloaded', timeout: 8000 });
+              const metaContent = await page.evaluate(
+                () =>
+                  document.querySelector('meta[name="description"]')?.getAttribute('content') ||
+                  document.querySelector('meta[property="og:description"]')?.getAttribute('content') ||
+                  ''
+              );
+              instagramFollowers = parseFollowerCount(metaContent);
+            } catch {
+              instagramFollowers = null;
             }
           }
 
           const { city, state, country } = parseAddressParts(
-            place.address,
+            item.place.address,
             criteria.city,
             criteria.state,
             criteria.country
           );
 
-          const record: RawBusinessRecord = {
-            businessName: place.businessName,
-            website: place.website,
-            phone: place.phone,
-            email,
-            address: place.address,
+          records.push({
+            businessName: item.place.businessName,
+            website: item.place.website,
+            phone: item.place.phone,
+            email: item.email,
+            address: item.place.address,
             city,
             state,
             country,
             category: criteria.businessCategory,
             source: this.id,
             metadata: {
-              websiteReachable,
-              googleRating: place.rating,
-              googleReviewsCount: place.reviewsCount,
-              googlePlaceUrl: place.placeUrl,
-              socialLinks,
+              websiteReachable: item.websiteReachable,
+              contactPageUrl: item.contactPageUrl,
+              googleRating: item.place.rating,
+              googleReviewsCount: item.place.reviewsCount,
+              googlePlaceUrl: item.place.placeUrl,
+              socialLinks: item.socialLinks,
+              instagramFollowers,
             },
-          };
+          });
+        }
+      }
 
-          return record;
-        })
-      );
-
-      records.push(...crawledChunk);
+      return records;
+    } finally {
+      await browser.close();
     }
-
-    return records;
   }
 }

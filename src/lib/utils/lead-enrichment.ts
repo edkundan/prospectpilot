@@ -150,10 +150,11 @@ export function generateRecommendedServices(lead: {
 function parseRealSocialData(notes?: string | null): {
   cleanNotes: string | null;
   socialPresence: SocialPresence | null;
+  contactPageUrl: string | null;
 } {
-  if (!notes) return { cleanNotes: null, socialPresence: null };
+  if (!notes) return { cleanNotes: null, socialPresence: null, contactPageUrl: null };
   const match = notes.match(/\[REAL_DATA\]([\s\S]*?)\[\/REAL_DATA\]/);
-  if (!match) return { cleanNotes: notes, socialPresence: null };
+  if (!match) return { cleanNotes: notes, socialPresence: null, contactPageUrl: null };
 
   const cleanNotes = notes.replace(/\[REAL_DATA\][\s\S]*?\[\/REAL_DATA\]\s*/g, '').trim() || null;
 
@@ -162,6 +163,8 @@ function parseRealSocialData(notes?: string | null): {
       googleRating?: number | null;
       googleReviewsCount?: number | null;
       googlePlaceUrl?: string | null;
+      contactPageUrl?: string | null;
+      instagramFollowers?: number | null;
       socialLinks?: {
         facebook?: string;
         instagram?: string;
@@ -180,7 +183,7 @@ function parseRealSocialData(notes?: string | null): {
     if (parsed.socialLinks?.instagram) {
       socialPresence.instagram = {
         url: parsed.socialLinks.instagram,
-        followers: 0,
+        followers: parsed.instagramFollowers ?? 0,
         handle: 'Instagram',
       };
     }
@@ -199,9 +202,9 @@ function parseRealSocialData(notes?: string | null): {
       };
     }
 
-    return { cleanNotes, socialPresence };
+    return { cleanNotes, socialPresence, contactPageUrl: parsed.contactPageUrl || null };
   } catch {
-    return { cleanNotes, socialPresence: null };
+    return { cleanNotes, socialPresence: null, contactPageUrl: null };
   }
 }
 
@@ -210,7 +213,7 @@ function parseRealSocialData(notes?: string | null): {
  */
 export function enrichLead(lead: Lead): Lead {
   const normalizedDomain = lead.normalized_domain || (lead.website ? normalizeDomain(lead.website) : null);
-  const { cleanNotes, socialPresence: parsedRealSocial } = parseRealSocialData(lead.notes);
+  const { cleanNotes, socialPresence: parsedRealSocial, contactPageUrl } = parseRealSocialData(lead.notes);
   const isRealScrapedLead = lead.source === 'local_system' || lead.source === 'google_places';
 
   // Only preserve real email for scraped leads; never invent fake email addresses for real businesses
@@ -257,6 +260,7 @@ export function enrichLead(lead: Lead): Lead {
     notes: cleanNotes,
     normalized_domain: normalizedDomain,
     email: email || null,
+    contact_page_url: lead.contact_page_url || contactPageUrl || null,
     social_presence: socialPresence,
     recommended_services: lead.recommended_services && lead.recommended_services.length > 0 ? lead.recommended_services : names,
     recommended_service_details: lead.recommended_service_details && lead.recommended_service_details.length > 0 ? lead.recommended_service_details : details,

@@ -37,7 +37,6 @@ RUN apt-get update && apt-get install -y \
 
 ENV CHROME_EXECUTABLE_PATH=/usr/bin/chromium
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
-ENV NODE_ENV=production
 
 WORKDIR /app
 
@@ -46,8 +45,10 @@ RUN npm ci
 
 COPY . .
 
-# Build Next.js production bundle
+# Build Next.js production bundle (requires devDependencies like typescript & tailwindcss)
 RUN npm run build
+
+ENV NODE_ENV=production
 
 EXPOSE 3000
 

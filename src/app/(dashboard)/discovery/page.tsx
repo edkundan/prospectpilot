@@ -199,9 +199,11 @@ export default function DiscoveryPage() {
                           <div>
                             <span className="text-xs font-semibold text-slate-200">{p.name}</span>
                             <p className="text-[11px] text-slate-400 mt-0.5">
-                              {p.id === 'google_places'
+                              {p.id === 'local_system'
+                                ? 'Scrapes live Google Maps listings & crawls real websites from your PC (no API key needed).'
+                                : p.id === 'google_places'
                                 ? 'Queries live official Google Places business directory in US.'
-                                : 'Verified deterministic HVAC contractor discovery dataset for local testing.'}
+                                : 'Mock dataset for isolated development testing.'}
                             </p>
                           </div>
                         </div>
@@ -292,6 +294,17 @@ export default function DiscoveryPage() {
                     </span>
                   </div>
                 </div>
+
+                {jobResult.errors && jobResult.errors.length > 0 && (
+                  <div className="rounded-lg bg-rose-950/30 border border-rose-800/50 p-3 text-xs text-rose-300 space-y-1 max-h-36 overflow-y-auto">
+                    <p className="font-semibold text-rose-200">Ingestion Notices ({jobResult.errors.length}):</p>
+                    {jobResult.errors.map((errMsg, idx) => (
+                      <p key={idx} className="font-mono text-[11px] opacity-90">
+                        • {errMsg}
+                      </p>
+                    ))}
+                  </div>
+                )}
 
                 <div className="flex justify-end gap-3 pt-2">
                   <Link href={`/campaigns/${jobResult.campaignId}`}>

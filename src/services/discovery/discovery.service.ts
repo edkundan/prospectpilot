@@ -171,17 +171,20 @@ export class DiscoveryService {
 
               const websiteStatus =
                 meta.websiteReachable === true
-                  ? 'active'
+                  ? 'live'
                   : raw.website && meta.websiteReachable === false
-                  ? 'unreachable'
+                  ? 'down'
                   : 'unknown';
+
+              const safeEmail =
+                raw.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw.email) ? raw.email : null;
 
               const validated = createLeadSchema.parse({
                 business_name: raw.businessName,
                 website: raw.website || null,
                 campaign_id: criteria.campaignId,
                 phone: raw.phone || null,
-                email: raw.email || null,
+                email: safeEmail,
                 address: raw.address || null,
                 city: raw.city || criteria.city || null,
                 state: raw.state || criteria.state || null,

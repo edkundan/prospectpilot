@@ -1,7 +1,7 @@
 import { createClient, isSupabaseServerConfigured } from '@/lib/supabase/server';
 import { isResilientFallbackError } from '@/lib/supabase/resilience';
 import { normalizeDomain } from '@/lib/utils/domain';
-import { enrichLead } from '@/lib/utils/lead-enrichment';
+import { enrichLead, mergeRealDataIntoNotes } from '@/lib/utils/lead-enrichment';
 import { CreateLeadInput, LeadQueryParams, UpdateLeadInput } from '@/lib/validators/lead';
 import { DashboardMetrics, Lead, LeadActivity, PaginatedResult } from '@/types';
 
@@ -325,6 +325,12 @@ export class LeadService {
           error.message?.includes('email')
         ) {
           delete insertPayload.email;
+          if (input.email) {
+            insertPayload.notes = mergeRealDataIntoNotes(
+              (insertPayload.notes as string | null) ?? null,
+              { email: input.email }
+            );
+          }
           const retry = await supabase
             .from('leads')
             .insert(insertPayload)
@@ -437,6 +443,20 @@ export class LeadService {
           error.message?.includes('email')
         ) {
           delete updatePayload.email;
+          if (input.email !== undefined) {
+            const { data: existingRow } = await supabase
+              .from('leads')
+              .select('notes')
+              .eq('id', id)
+              .single();
+            const baseNotes =
+              (updatePayload.notes as string | null | undefined) !== undefined
+                ? (updatePayload.notes as string | null)
+                : (existingRow?.notes as string | null) ?? null;
+            updatePayload.notes = mergeRealDataIntoNotes(baseNotes, {
+              email: input.email || null,
+            });
+          }
           const retry = await supabase
             .from('leads')
             .update(updatePayload)
@@ -444,7 +464,10 @@ export class LeadService {
             .select('*, campaign:campaigns(id, name)')
             .single();
           if (!retry.error && retry.data) {
-            return { ...(retry.data as Lead), email: input.email !== undefined ? input.email : null };
+            return enrichLead({
+              ...(retry.data as Lead),
+              email: input.email !== undefined ? input.email : null,
+            });
           }
         }
         if (isResilientFallbackError(error)) {

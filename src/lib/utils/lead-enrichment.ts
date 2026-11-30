@@ -147,30 +147,75 @@ export function generateRecommendedServices(lead: {
 /**
  * Parses real crawled social links and Google Maps rating stored in lead notes.
  */
+export interface RealLeadMetadata {
+  email?: string | null;
+  googleRating?: number | null;
+  googleReviewsCount?: number | null;
+  googlePlaceUrl?: string | null;
+  contactPageUrl?: string | null;
+  instagramFollowers?: number | null;
+  socialLinks?: {
+    facebook?: string;
+    instagram?: string;
+    linkedin?: string;
+    twitter?: string;
+    youtube?: string;
+  };
+}
+
+/**
+ * Merges real metadata (email, contactPageUrl, socialLinks, rating) into lead notes
+ * so it persists reliably in Supabase even if optional columns are not yet migrated.
+ */
+export function mergeRealDataIntoNotes(
+  existingNotes: string | null | undefined,
+  patch: RealLeadMetadata
+): string {
+  const raw = existingNotes || '';
+  const match = raw.match(/\[REAL_DATA\]([\s\S]*?)\[\/REAL_DATA\]/);
+  const cleanNotes = raw.replace(/\[REAL_DATA\][\s\S]*?\[\/REAL_DATA\]\s*/g, '').trim();
+
+  let current: RealLeadMetadata = {};
+  if (match) {
+    try {
+      current = JSON.parse(match[1]) as RealLeadMetadata;
+    } catch {
+      current = {};
+    }
+  }
+
+  const merged: RealLeadMetadata = {
+    ...current,
+    ...(patch.email !== undefined ? { email: patch.email } : {}),
+    ...(patch.googleRating !== undefined ? { googleRating: patch.googleRating } : {}),
+    ...(patch.googleReviewsCount !== undefined ? { googleReviewsCount: patch.googleReviewsCount } : {}),
+    ...(patch.googlePlaceUrl !== undefined ? { googlePlaceUrl: patch.googlePlaceUrl } : {}),
+    ...(patch.contactPageUrl !== undefined ? { contactPageUrl: patch.contactPageUrl } : {}),
+    ...(patch.instagramFollowers !== undefined ? { instagramFollowers: patch.instagramFollowers } : {}),
+    socialLinks: {
+      ...(current.socialLinks || {}),
+      ...(patch.socialLinks || {}),
+    },
+  };
+
+  const tag = `[REAL_DATA]${JSON.stringify(merged)}[/REAL_DATA]`;
+  return cleanNotes ? `${cleanNotes}\n${tag}` : tag;
+}
+
 function parseRealSocialData(notes?: string | null): {
   cleanNotes: string | null;
   socialPresence: SocialPresence | null;
   contactPageUrl: string | null;
+  extractedEmail: string | null;
 } {
-  if (!notes) return { cleanNotes: null, socialPresence: null, contactPageUrl: null };
+  if (!notes) return { cleanNotes: null, socialPresence: null, contactPageUrl: null, extractedEmail: null };
   const match = notes.match(/\[REAL_DATA\]([\s\S]*?)\[\/REAL_DATA\]/);
-  if (!match) return { cleanNotes: notes, socialPresence: null, contactPageUrl: null };
+  if (!match) return { cleanNotes: notes, socialPresence: null, contactPageUrl: null, extractedEmail: null };
 
   const cleanNotes = notes.replace(/\[REAL_DATA\][\s\S]*?\[\/REAL_DATA\]\s*/g, '').trim() || null;
 
   try {
-    const parsed = JSON.parse(match[1]) as {
-      googleRating?: number | null;
-      googleReviewsCount?: number | null;
-      googlePlaceUrl?: string | null;
-      contactPageUrl?: string | null;
-      instagramFollowers?: number | null;
-      socialLinks?: {
-        facebook?: string;
-        instagram?: string;
-        linkedin?: string;
-      };
-    };
+    const parsed = JSON.parse(match[1]) as RealLeadMetadata;
 
     const socialPresence: SocialPresence = {};
     if (parsed.socialLinks?.facebook) {
@@ -202,9 +247,14 @@ function parseRealSocialData(notes?: string | null): {
       };
     }
 
-    return { cleanNotes, socialPresence, contactPageUrl: parsed.contactPageUrl || null };
+    return {
+      cleanNotes,
+      socialPresence,
+      contactPageUrl: parsed.contactPageUrl || null,
+      extractedEmail: parsed.email || null,
+    };
   } catch {
-    return { cleanNotes, socialPresence: null, contactPageUrl: null };
+    return { cleanNotes, socialPresence: null, contactPageUrl: null, extractedEmail: null };
   }
 }
 
@@ -213,11 +263,11 @@ function parseRealSocialData(notes?: string | null): {
  */
 export function enrichLead(lead: Lead): Lead {
   const normalizedDomain = lead.normalized_domain || (lead.website ? normalizeDomain(lead.website) : null);
-  const { cleanNotes, socialPresence: parsedRealSocial, contactPageUrl } = parseRealSocialData(lead.notes);
+  const { cleanNotes, socialPresence: parsedRealSocial, contactPageUrl, extractedEmail } = parseRealSocialData(lead.notes);
   const isRealScrapedLead = lead.source === 'local_system' || lead.source === 'google_places';
 
   // Only preserve real email for scraped leads; never invent fake email addresses for real businesses
-  let email = lead.email;
+  let email = lead.email || extractedEmail;
   if (!email && normalizedDomain && !isRealScrapedLead) {
     const prefixes = ['contact', 'dispatch', 'info', 'service', 'office'];
     const prefixIndex = getHash(lead.business_name) % prefixes.length;

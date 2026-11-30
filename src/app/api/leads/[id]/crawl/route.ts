@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { EmailCrawlerService } from '@/services/crawler/email-crawler.service';
 import { LeadService } from '@/services/leads/lead.service';
+import { mergeRealDataIntoNotes } from '@/lib/utils/lead-enrichment';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -23,16 +24,59 @@ export async function POST(_req: NextRequest, { params }: RouteParams) {
       );
     }
 
-    const crawlResult = await EmailCrawlerService.crawlWebsite(lead.website, lead.business_name);
+    const crawlResult = await EmailCrawlerService.crawlWebsite(
+      lead.website,
+      lead.business_name,
+      { disableFallback: true }
+    );
 
     let updatedLead = lead;
-    if (crawlResult.primaryEmail) {
+    const hasSocials = crawlResult.socialLinks && Object.keys(crawlResult.socialLinks).length > 0;
+    if (crawlResult.primaryEmail || crawlResult.contactPageUrl || hasSocials) {
       try {
+        const mergedNotes = mergeRealDataIntoNotes(lead.notes, {
+          ...(crawlResult.primaryEmail
+            ? { email: crawlResult.primaryEmail }
+            : lead.email
+            ? { email: lead.email }
+            : {}),
+          ...(crawlResult.contactPageUrl
+            ? { contactPageUrl: crawlResult.contactPageUrl }
+            : lead.contact_page_url
+            ? { contactPageUrl: lead.contact_page_url }
+            : {}),
+          ...(lead.social_presence?.google
+            ? {
+                googleRating: lead.social_presence.google.rating,
+                googleReviewsCount: lead.social_presence.google.reviewsCount,
+                googlePlaceUrl: lead.social_presence.google.placeUrl,
+              }
+            : {}),
+          ...(lead.social_presence?.instagram?.followers
+            ? {
+                instagramFollowers: lead.social_presence.instagram.followers,
+              }
+            : {}),
+          socialLinks: {
+            ...(lead.social_presence?.facebook?.url
+              ? { facebook: lead.social_presence.facebook.url }
+              : {}),
+            ...(lead.social_presence?.instagram?.url
+              ? { instagram: lead.social_presence.instagram.url }
+              : {}),
+            ...(lead.social_presence?.linkedin?.url
+              ? { linkedin: lead.social_presence.linkedin.url }
+              : {}),
+            ...crawlResult.socialLinks,
+          },
+        });
+
         updatedLead = await LeadService.updateLead(id, userId, {
-          email: crawlResult.primaryEmail,
+          ...(crawlResult.primaryEmail ? { email: crawlResult.primaryEmail } : {}),
+          notes: mergedNotes,
         });
       } catch (updErr) {
-        console.warn('Could not persist updated email to lead:', updErr);
+        console.warn('Could not persist updated crawl data to lead:', updErr);
       }
     }
 

@@ -18,6 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ScoreIndicator } from '@/components/ui/score-indicator';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Lead, LeadAudit, WebsiteAuditReport } from '@/types';
+import { safeFetchJson } from '@/lib/utils/api-client';
 
 export default function AuditsPage() {
   const [audits, setAudits] = useState<LeadAudit[]>([]);
@@ -36,18 +37,21 @@ export default function AuditsPage() {
     try {
       setIsLoading(true);
       const [auditsRes, leadsRes] = await Promise.all([
-        fetch('/api/audits?limit=25'),
-        fetch('/api/leads?pageSize=30'),
+        safeFetchJson<LeadAudit[]>('/api/audits?limit=25'),
+        safeFetchJson<{ data: Lead[] } | Lead[]>('/api/leads?pageSize=30'),
       ]);
 
-      const auditsJson = await auditsRes.json();
-      if (auditsJson.success) {
-        setAudits(auditsJson.data || []);
+      if (auditsRes.ok && Array.isArray(auditsRes.data)) {
+        setAudits(auditsRes.data);
       }
 
-      const leadsJson = await leadsRes.json();
-      if (leadsJson.success) {
-        setLeads((leadsJson.data.data || []).filter((l: Lead) => Boolean(l.website)));
+      if (leadsRes.ok) {
+        const rawList = Array.isArray(leadsRes.data)
+          ? leadsRes.data
+          : (leadsRes.data && 'data' in leadsRes.data && Array.isArray(leadsRes.data.data))
+          ? leadsRes.data.data
+          : [];
+        setLeads(rawList.filter((l: Lead) => Boolean(l.website)));
       }
     } catch (err) {
       console.error('Failed to load audits data:', err);
@@ -63,14 +67,13 @@ export default function AuditsPage() {
   const handleRunAuditForLead = async (leadId: string) => {
     try {
       setAuditingLeadId(leadId);
-      const res = await fetch('/api/audits/run', {
+      const res = await safeFetchJson('/api/audits/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ leadId }),
       });
 
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Audit failed');
+      if (!res.ok) throw new Error(res.error || 'Audit failed');
 
       await fetchData();
     } catch (err: unknown) {
@@ -90,7 +93,7 @@ export default function AuditsPage() {
     setCustomReport(null);
 
     try {
-      const res = await fetch('/api/audits/run', {
+      const res = await safeFetchJson<{ report: WebsiteAuditReport }>('/api/audits/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -99,10 +102,9 @@ export default function AuditsPage() {
         }),
       });
 
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Ad-hoc audit failed');
+      if (!res.ok || !res.data) throw new Error(res.error || 'Ad-hoc audit failed');
 
-      setCustomReport(json.data.report);
+      setCustomReport(res.data.report);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Scan failed';
       setCustomError(msg);

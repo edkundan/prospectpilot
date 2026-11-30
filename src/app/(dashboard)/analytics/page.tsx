@@ -17,6 +17,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { AnalyticsData } from '@/types';
+import { safeFetchJson } from '@/lib/utils/api-client';
 
 export default function AnalyticsPage() {
   const [data, setData] = useState<AnalyticsData | null>(null);
@@ -25,10 +26,9 @@ export default function AnalyticsPage() {
   const fetchAnalytics = useCallback(async () => {
     try {
       setIsLoading(true);
-      const res = await fetch('/api/analytics');
-      const json = await res.json();
-      if (json.success && json.data) {
-        setData(json.data);
+      const res = await safeFetchJson<AnalyticsData>('/api/analytics');
+      if (res.ok && res.data) {
+        setData(res.data);
       }
     } catch (err) {
       console.error('Failed to load analytics:', err);

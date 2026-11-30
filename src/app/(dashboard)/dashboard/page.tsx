@@ -19,6 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ScoreIndicator } from '@/components/ui/score-indicator';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { DashboardMetrics } from '@/types';
+import { safeFetchJson } from '@/lib/utils/api-client';
 
 export default function DashboardPage() {
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
@@ -29,15 +30,11 @@ export default function DashboardPage() {
     try {
       setIsLoading(true);
       setError(null);
-      const res = await fetch('/api/dashboard/metrics');
-      if (!res.ok) {
-        throw new Error(`Failed to load metrics (HTTP ${res.status})`);
+      const res = await safeFetchJson<DashboardMetrics>('/api/dashboard/metrics');
+      if (!res.ok || !res.data) {
+        throw new Error(res.error || 'Failed to load metrics');
       }
-      const json = await res.json();
-      if (!json.success || !json.data) {
-        throw new Error(json.error || 'Invalid metrics response');
-      }
-      setMetrics(json.data);
+      setMetrics(res.data);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error fetching dashboard metrics';
       console.warn('Dashboard metrics fetch warning:', msg);

@@ -17,6 +17,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/modal';
 import { Campaign, DiscoveryJobStatus } from '@/types';
+import { safeFetchJson } from '@/lib/utils/api-client';
 
 interface ProviderOption {
   id: string;
@@ -48,16 +49,13 @@ export function DiscoveryModal({
   // Fetch available providers
   useEffect(() => {
     if (isOpen) {
-      fetch('/api/discovery/providers')
-        .then((res) => res.json())
-        .then((json) => {
-          if (json.success && json.data) {
-            setProviders(json.data);
-            const defaultProv = json.data.find((p: ProviderOption) => p.isDefault);
-            if (defaultProv) setSelectedProvider(defaultProv.id);
-          }
-        })
-        .catch((err) => console.error(err));
+      safeFetchJson<ProviderOption[]>('/api/discovery/providers').then((res) => {
+        if (res.ok && Array.isArray(res.data)) {
+          setProviders(res.data);
+          const defaultProv = res.data.find((p: ProviderOption) => p.isDefault);
+          if (defaultProv) setSelectedProvider(defaultProv.id);
+        }
+      });
     }
   }, [isOpen]);
 
@@ -71,7 +69,7 @@ export function DiscoveryModal({
     setJobResult(null);
 
     try {
-      const res = await fetch('/api/discovery/run', {
+      const res = await safeFetchJson<DiscoveryJobStatus>('/api/discovery/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -86,13 +84,12 @@ export function DiscoveryModal({
         }),
       });
 
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || 'Discovery failed to launch');
+      if (!res.ok || !res.data) {
+        throw new Error(res.error || 'Discovery failed to launch');
       }
 
-      setJobResult(json.data);
-      if (json.data.status === 'completed' && json.data.recordsInserted > 0) {
+      setJobResult(res.data);
+      if (res.data.status === 'completed' && res.data.recordsInserted > 0) {
         onComplete();
       }
     } catch (err: unknown) {

@@ -15,6 +15,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Campaign, DiscoveryJobStatus } from '@/types';
+import { safeFetchJson } from '@/lib/utils/api-client';
 
 interface ProviderOption {
   id: string;
@@ -36,19 +37,19 @@ export default function DiscoveryPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/campaigns').then((r) => r.json()),
-      fetch('/api/discovery/providers').then((r) => r.json()),
+      safeFetchJson<Campaign[]>('/api/campaigns'),
+      safeFetchJson<ProviderOption[]>('/api/discovery/providers'),
     ])
-      .then(([campJson, provJson]) => {
-        if (campJson.success && campJson.data) {
-          setCampaigns(campJson.data);
-          if (campJson.data.length > 0) {
-            setSelectedCampaignId(campJson.data[0].id);
+      .then(([campRes, provRes]) => {
+        if (campRes.ok && Array.isArray(campRes.data)) {
+          setCampaigns(campRes.data);
+          if (campRes.data.length > 0) {
+            setSelectedCampaignId(campRes.data[0].id);
           }
         }
-        if (provJson.success && provJson.data) {
-          setProviders(provJson.data);
-          const def = provJson.data.find((p: ProviderOption) => p.isDefault);
+        if (provRes.ok && Array.isArray(provRes.data)) {
+          setProviders(provRes.data);
+          const def = provRes.data.find((p: ProviderOption) => p.isDefault);
           if (def) setSelectedProvider(def.id);
         }
       })
@@ -69,7 +70,7 @@ export default function DiscoveryPage() {
     setJobResult(null);
 
     try {
-      const res = await fetch('/api/discovery/run', {
+      const res = await safeFetchJson<DiscoveryJobStatus>('/api/discovery/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -84,12 +85,11 @@ export default function DiscoveryPage() {
         }),
       });
 
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || 'Discovery failed to launch');
+      if (!res.ok || !res.data) {
+        throw new Error(res.error || 'Discovery failed to launch');
       }
 
-      setJobResult(json.data);
+      setJobResult(res.data);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Discovery dispatch error';
       setError(msg);

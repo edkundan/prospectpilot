@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Campaign, CampaignStatus } from '@/types';
+import { safeFetchJson } from '@/lib/utils/api-client';
 
 export default function CampaignsPage() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -25,10 +26,9 @@ export default function CampaignsPage() {
     try {
       setIsLoading(true);
       setError(null);
-      const res = await fetch('/api/campaigns');
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to fetch campaigns');
-      setCampaigns(json.data || []);
+      const res = await safeFetchJson<Campaign[]>('/api/campaigns');
+      if (!res.ok) throw new Error(res.error || 'Failed to fetch campaigns');
+      setCampaigns(res.data || []);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to fetch campaigns';
       console.error(err);
@@ -48,12 +48,12 @@ export default function CampaignsPage() {
 
     const newStatus: CampaignStatus = campaign.status === 'active' ? 'paused' : 'active';
     try {
-      const res = await fetch(`/api/campaigns/${campaign.id}`, {
+      const res = await safeFetchJson(`/api/campaigns/${campaign.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus }),
       });
-      if (!res.ok) throw new Error('Failed to update status');
+      if (!res.ok) throw new Error(res.error || 'Failed to update status');
       setCampaigns((prev) =>
         prev.map((c) => (c.id === campaign.id ? { ...c, status: newStatus } : c))
       );
@@ -72,8 +72,8 @@ export default function CampaignsPage() {
     }
 
     try {
-      const res = await fetch(`/api/campaigns/${id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Failed to delete campaign');
+      const res = await safeFetchJson(`/api/campaigns/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(res.error || 'Failed to delete campaign');
       setCampaigns((prev) => prev.filter((c) => c.id !== id));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to delete campaign';

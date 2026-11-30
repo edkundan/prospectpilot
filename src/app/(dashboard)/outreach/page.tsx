@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Modal } from '@/components/ui/modal';
 import { OutreachDraft, OutreachStatus, OutreachTemplateType, Lead } from '@/types';
+import { safeFetchJson } from '@/lib/utils/api-client';
 
 export default function OutreachPage() {
   const [drafts, setDrafts] = useState<OutreachDraft[]>([]);
@@ -50,17 +51,16 @@ export default function OutreachPage() {
       setIsLoading(true);
       const url = filterStatus === 'all' ? '/api/outreach' : `/api/outreach?status=${filterStatus}`;
       const [draftsRes, leadsRes] = await Promise.all([
-        fetch(url),
-        fetch('/api/leads?pageSize=50'),
+        safeFetchJson<OutreachDraft[]>(url),
+        safeFetchJson<{ data: Lead[] } | Lead[]>('/api/leads?pageSize=50'),
       ]);
 
-      const draftsJson = await draftsRes.json();
-      if (draftsJson.success) {
-        setDrafts(draftsJson.data || []);
-        if (draftsJson.data && draftsJson.data.length > 0) {
+      if (draftsRes.ok && Array.isArray(draftsRes.data)) {
+        setDrafts(draftsRes.data);
+        if (draftsRes.data.length > 0) {
           // If none selected or current selection missing, select the first draft
-          if (!selectedDraftId || !draftsJson.data.some((d: OutreachDraft) => d.id === selectedDraftId)) {
-            const first = draftsJson.data[0];
+          if (!selectedDraftId || !draftsRes.data.some((d: OutreachDraft) => d.id === selectedDraftId)) {
+            const first = draftsRes.data[0];
             setSelectedDraftId(first.id);
             setEditingSubject(first.subject);
             setEditingBody(first.body);
@@ -69,11 +69,15 @@ export default function OutreachPage() {
         }
       }
 
-      const leadsJson = await leadsRes.json();
-      if (leadsJson.success && leadsJson.data?.data) {
-        setLeads(leadsJson.data.data);
-        if (leadsJson.data.data.length > 0 && !selectedLeadId) {
-          setSelectedLeadId(leadsJson.data.data[0].id);
+      if (leadsRes.ok) {
+        const rawList = Array.isArray(leadsRes.data)
+          ? leadsRes.data
+          : (leadsRes.data && 'data' in leadsRes.data && Array.isArray(leadsRes.data.data))
+          ? leadsRes.data.data
+          : [];
+        setLeads(rawList);
+        if (rawList.length > 0 && !selectedLeadId) {
+          setSelectedLeadId(rawList[0].id);
         }
       }
     } catch (err) {
@@ -102,7 +106,7 @@ export default function OutreachPage() {
     if (!selectedDraft) return;
     setIsSaving(true);
     try {
-      const res = await fetch(`/api/outreach/${selectedDraft.id}`, {
+      const res = await safeFetchJson(`/api/outreach/${selectedDraft.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -113,8 +117,7 @@ export default function OutreachPage() {
         }),
       });
 
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to update draft');
+      if (!res.ok) throw new Error(res.error || 'Failed to update draft');
 
       await fetchData();
     } catch (err: unknown) {
@@ -128,8 +131,8 @@ export default function OutreachPage() {
   const handleDeleteDraft = async (id: string) => {
     if (!confirm('Are you sure you want to delete this outreach draft?')) return;
     try {
-      const res = await fetch(`/api/outreach/${id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Delete failed');
+      const res = await safeFetchJson(`/api/outreach/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(res.error || 'Delete failed');
       if (selectedDraftId === id) setSelectedDraftId(null);
       await fetchData();
     } catch (err: unknown) {
@@ -154,7 +157,7 @@ export default function OutreachPage() {
     setModalError(null);
 
     try {
-      const res = await fetch('/api/outreach/generate', {
+      const res = await safeFetchJson<OutreachDraft>('/api/outreach/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -165,15 +168,14 @@ export default function OutreachPage() {
         }),
       });
 
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to generate draft');
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to generate draft');
 
       setIsModalOpen(false);
       await fetchData();
-      if (json.data?.id) {
-        setSelectedDraftId(json.data.id);
-        setEditingSubject(json.data.subject);
-        setEditingBody(json.data.body);
+      if (res.data.id) {
+        setSelectedDraftId(res.data.id);
+        setEditingSubject(res.data.subject);
+        setEditingBody(res.data.body);
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Generation failed';

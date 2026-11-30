@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Modal } from '@/components/ui/modal';
 import { Select } from '@/components/ui/select';
 import { Campaign, LeadStatus, WebsiteStatus } from '@/types';
+import { safeFetchJson } from '@/lib/utils/api-client';
 
 interface LeadModalProps {
   isOpen: boolean;
@@ -60,16 +61,14 @@ export function LeadModal({
         lead_score: Number(formData.lead_score),
       };
 
-      const res = await fetch('/api/leads', {
+      const res = await safeFetchJson('/api/leads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
-      const json = await res.json();
-
       if (!res.ok) {
-        throw new Error(json.error || 'Failed to create lead');
+        throw new Error(res.error || 'Failed to create lead');
       }
 
       // Reset form

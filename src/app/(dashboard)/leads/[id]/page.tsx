@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, use } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useParams } from 'next/navigation';
 import {
   ArrowLeft,
   Globe,
@@ -40,13 +40,10 @@ import { ScoreIndicator } from '@/components/ui/score-indicator';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Lead, LeadStatus, LeadAudit, WebsiteAuditReport, OutreachDraft, FollowUpTask, LeadReply } from '@/types';
 
-interface PageProps {
-  params: Promise<{ id: string }>;
-}
-
-export default function LeadDetailPage({ params }: PageProps) {
-  const { id } = use(params);
+export default function LeadDetailPage() {
   const router = useRouter();
+  const routeParams = useParams();
+  const id = typeof routeParams?.id === 'string' ? routeParams.id : Array.isArray(routeParams?.id) ? routeParams.id[0] : '';
 
   const [lead, setLead] = useState<Lead | null>(null);
   const [audits, setAudits] = useState<LeadAudit[]>([]);

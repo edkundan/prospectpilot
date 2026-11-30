@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, use } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
+import { useParams } from 'next/navigation';
 import {
   ArrowLeft,
   Play,
@@ -31,12 +32,9 @@ import { LeadModal } from '@/components/leads/lead-modal';
 import { ExportModal } from '@/components/leads/export-modal';
 import { Campaign, CampaignStatus, Lead } from '@/types';
 
-interface PageProps {
-  params: Promise<{ id: string }>;
-}
-
-export default function CampaignDetailPage({ params }: PageProps) {
-  const { id } = use(params);
+export default function CampaignDetailPage() {
+  const routeParams = useParams();
+  const id = typeof routeParams?.id === 'string' ? routeParams.id : Array.isArray(routeParams?.id) ? routeParams.id[0] : '';
 
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [leads, setLeads] = useState<Lead[]>([]);

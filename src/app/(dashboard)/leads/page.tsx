@@ -28,6 +28,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { LeadModal } from '@/components/leads/lead-modal';
 import { ExportModal } from '@/components/leads/export-modal';
 import { Campaign, Lead } from '@/types';
+import { safeFetchJson } from '@/lib/utils/api-client';
 
 export default function LeadsPage() {
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -63,9 +64,8 @@ export default function LeadsPage() {
     e.stopPropagation();
     setCrawlingLeadId(leadId);
     try {
-      const res = await fetch(`/api/leads/${leadId}/crawl`, { method: 'POST' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Crawl failed');
+      const res = await safeFetchJson(`/api/leads/${leadId}/crawl`, { method: 'POST' });
+      if (!res.ok) throw new Error(res.error || 'Crawl failed');
       await fetchLeads();
     } catch (err) {
       console.error(err);
@@ -76,12 +76,11 @@ export default function LeadsPage() {
 
   // Fetch campaigns for filter dropdown
   useEffect(() => {
-    fetch('/api/campaigns')
-      .then((res) => res.json())
-      .then((json) => {
-        if (json.success) setCampaigns(json.data || []);
-      })
-      .catch((err) => console.error(err));
+    safeFetchJson<Campaign[]>('/api/campaigns').then((res) => {
+      if (res.ok && Array.isArray(res.data)) {
+        setCampaigns(res.data);
+      }
+    });
   }, []);
 
   const fetchLeads = useCallback(async () => {
@@ -98,14 +97,15 @@ export default function LeadsPage() {
       params.set('sortBy', sortBy);
       params.set('sortOrder', sortOrder);
 
-      const res = await fetch(`/api/leads?${params.toString()}`);
-      const json = await res.json();
+      const res = await safeFetchJson<{ data: Lead[]; total: number; totalPages: number }>(
+        `/api/leads?${params.toString()}`
+      );
 
-      if (!res.ok) throw new Error(json.error || 'Failed to fetch leads');
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to fetch leads');
 
-      setLeads(json.data.data || []);
-      setTotal(json.data.total || 0);
-      setTotalPages(json.data.totalPages || 1);
+      setLeads(res.data.data || []);
+      setTotal(res.data.total || 0);
+      setTotalPages(res.data.totalPages || 1);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error fetching leads';
       console.error(err);

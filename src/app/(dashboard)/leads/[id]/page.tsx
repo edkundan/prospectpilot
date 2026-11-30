@@ -39,6 +39,7 @@ import { Input } from '@/components/ui/input';
 import { ScoreIndicator } from '@/components/ui/score-indicator';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Lead, LeadStatus, LeadAudit, WebsiteAuditReport, OutreachDraft, FollowUpTask, LeadReply } from '@/types';
+import { safeFetchJson } from '@/lib/utils/api-client';
 
 export default function LeadDetailPage() {
   const router = useRouter();
@@ -81,22 +82,24 @@ export default function LeadDetailPage() {
   const [website, setWebsite] = useState<string>('');
 
   const fetchLeadAndAudits = useCallback(async () => {
+    if (!id) return;
     try {
       setIsLoading(true);
       setError(null);
 
       const [leadRes, auditsRes, outreachRes, followupsRes, repliesRes] = await Promise.all([
-        fetch(`/api/leads/${id}`),
-        fetch(`/api/audits?leadId=${id}`),
-        fetch(`/api/outreach?leadId=${id}`),
-        fetch(`/api/followups?leadId=${id}`),
-        fetch(`/api/replies?leadId=${id}`),
+        safeFetchJson<Lead>(`/api/leads/${id}`),
+        safeFetchJson<LeadAudit[]>(`/api/audits?leadId=${id}`),
+        safeFetchJson<OutreachDraft[]>(`/api/outreach?leadId=${id}`),
+        safeFetchJson<FollowUpTask[]>(`/api/followups?leadId=${id}`),
+        safeFetchJson<LeadReply[]>(`/api/replies?leadId=${id}`),
       ]);
 
-      const leadJson = await leadRes.json();
-      if (!leadRes.ok) throw new Error(leadJson.error || 'Failed to fetch lead');
+      if (!leadRes.ok || !leadRes.data) {
+        throw new Error(leadRes.error || 'Failed to fetch lead');
+      }
 
-      const data: Lead = leadJson.data;
+      const data: Lead = leadRes.data;
       setLead(data);
       setLeadStatus(data.lead_status);
       setLeadScore(data.lead_score);
@@ -105,25 +108,10 @@ export default function LeadDetailPage() {
       setEmail(data.email || '');
       setWebsite(data.website || '');
 
-      const auditsJson = await auditsRes.json();
-      if (auditsJson.success) {
-        setAudits(auditsJson.data || []);
-      }
-
-      const outreachJson = await outreachRes.json();
-      if (outreachJson.success) {
-        setOutreachDrafts(outreachJson.data || []);
-      }
-
-      const followupsJson = await followupsRes.json();
-      if (followupsJson.success) {
-        setFollowUps(followupsJson.data || []);
-      }
-
-      const repliesJson = await repliesRes.json();
-      if (repliesJson.success) {
-        setReplies(repliesJson.data || []);
-      }
+      setAudits(auditsRes.ok && Array.isArray(auditsRes.data) ? auditsRes.data : []);
+      setOutreachDrafts(outreachRes.ok && Array.isArray(outreachRes.data) ? outreachRes.data : []);
+      setFollowUps(followupsRes.ok && Array.isArray(followupsRes.data) ? followupsRes.data : []);
+      setReplies(repliesRes.ok && Array.isArray(repliesRes.data) ? repliesRes.data : []);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to fetch lead details';
       console.error(err);
@@ -144,7 +132,7 @@ export default function LeadDetailPage() {
     setError(null);
 
     try {
-      const res = await fetch(`/api/leads/${id}`, {
+      const res = await safeFetchJson<Lead>(`/api/leads/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -157,10 +145,9 @@ export default function LeadDetailPage() {
         }),
       });
 
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to save changes');
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to save changes');
 
-      setLead(json.data);
+      setLead(res.data);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
     } catch (err: unknown) {
@@ -181,14 +168,13 @@ export default function LeadDetailPage() {
     setAuditError(null);
 
     try {
-      const res = await fetch('/api/audits/run', {
+      const res = await safeFetchJson('/api/audits/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ leadId: id }),
       });
 
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Audit analysis failed');
+      if (!res.ok) throw new Error(res.error || 'Audit analysis failed');
 
       // Refresh lead details and audit list
       await fetchLeadAndAudits();
@@ -203,13 +189,12 @@ export default function LeadDetailPage() {
   const handleGenerateOutreach = async () => {
     setIsGeneratingOutreach(true);
     try {
-      const res = await fetch('/api/outreach/generate', {
+      const res = await safeFetchJson('/api/outreach/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ leadId: id }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to generate outreach pitch');
+      if (!res.ok) throw new Error(res.error || 'Failed to generate outreach pitch');
 
       await fetchLeadAndAudits();
     } catch (err: unknown) {
@@ -225,11 +210,13 @@ export default function LeadDetailPage() {
     setIsCrawling(true);
     setCrawlFeedback('Connecting to contractor website & scanning contact pages for real email...');
     try {
-      const res = await fetch(`/api/leads/${id}/crawl`, { method: 'POST' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Crawler failed');
+      const res = await safeFetchJson<{ crawler: { emails: string[]; primaryEmail: string | null; emailSource: string | null; scannedPages: string[]; isFallback: boolean } }>(
+        `/api/leads/${id}/crawl`,
+        { method: 'POST' }
+      );
+      if (!res.ok || !res.data) throw new Error(res.error || 'Crawler failed');
 
-      const crawler = json.data.crawler;
+      const crawler = res.data.crawler;
       setCrawlResult(crawler);
       if (crawler.primaryEmail) {
         setEmail(crawler.primaryEmail);
@@ -266,7 +253,7 @@ export default function LeadDetailPage() {
 
     setIsLoggingReply(true);
     try {
-      const res = await fetch('/api/replies', {
+      const res = await safeFetchJson('/api/replies', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -274,8 +261,7 @@ export default function LeadDetailPage() {
           replyText: replyInputText.trim(),
         }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to record reply');
+      if (!res.ok) throw new Error(res.error || 'Failed to record reply');
 
       setReplyInputText('');
       await fetchLeadAndAudits();
@@ -289,12 +275,12 @@ export default function LeadDetailPage() {
 
   const handleCompleteFollowUp = async (followUpId: string) => {
     try {
-      const res = await fetch(`/api/followups/${followUpId}`, {
+      const res = await safeFetchJson(`/api/followups/${followUpId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'completed' }),
       });
-      if (!res.ok) throw new Error('Failed to complete task');
+      if (!res.ok) throw new Error(res.error || 'Failed to complete task');
       await fetchLeadAndAudits();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to complete task';
@@ -309,8 +295,8 @@ export default function LeadDetailPage() {
     }
 
     try {
-      const res = await fetch(`/api/leads/${id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Failed to delete lead');
+      const res = await safeFetchJson(`/api/leads/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(res.error || 'Failed to delete lead');
       router.push('/leads');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Delete failed';

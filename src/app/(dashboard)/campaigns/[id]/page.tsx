@@ -31,6 +31,7 @@ import { DiscoveryModal } from '@/components/campaigns/discovery-modal';
 import { LeadModal } from '@/components/leads/lead-modal';
 import { ExportModal } from '@/components/leads/export-modal';
 import { Campaign, CampaignStatus, Lead } from '@/types';
+import { safeFetchJson } from '@/lib/utils/api-client';
 
 export default function CampaignDetailPage() {
   const routeParams = useParams();
@@ -58,10 +59,12 @@ export default function CampaignDetailPage() {
     setIsBatchCrawling(true);
     setCrawlMessage('Scanning live website footers & contact pages for real contractor emails...');
     try {
-      const res = await fetch(`/api/campaigns/${id}/crawl-emails`, { method: 'POST' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to crawl emails');
-      setCrawlMessage(json.message || `Crawl finished. Updated ${json.updatedCount} leads.`);
+      const res = await safeFetchJson<{ message?: string; updatedCount?: number }>(
+        `/api/campaigns/${id}/crawl-emails`,
+        { method: 'POST' }
+      );
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to crawl emails');
+      setCrawlMessage(res.data.message || `Crawl finished. Updated ${res.data.updatedCount || 0} leads.`);
       await loadData();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Crawler error';
@@ -72,24 +75,26 @@ export default function CampaignDetailPage() {
   };
 
   const loadData = useCallback(async () => {
+    if (!id) return;
     try {
       setIsLoading(true);
       setError(null);
 
-      // Fetch campaign
-      const campRes = await fetch(`/api/campaigns/${id}`);
-      const campJson = await campRes.json();
-      if (!campRes.ok) throw new Error(campJson.error || 'Failed to fetch campaign');
-      setCampaign(campJson.data);
+      // Fetch campaign and leads concurrently safely
+      const [campRes, leadsRes] = await Promise.all([
+        safeFetchJson<Campaign>(`/api/campaigns/${id}`),
+        safeFetchJson<{ data: Lead[] } | Lead[]>(`/api/leads?campaign_id=${id}&pageSize=100`),
+      ]);
 
-      // Fetch leads for this campaign
-      const leadsRes = await fetch(`/api/leads?campaign_id=${id}&pageSize=100`);
-      const leadsJson = await leadsRes.json();
-      if (!leadsRes.ok) throw new Error(leadsJson.error || 'Failed to fetch leads');
-      const leadsList = Array.isArray(leadsJson.data)
-        ? leadsJson.data
-        : Array.isArray(leadsJson.data?.data)
-        ? leadsJson.data.data
+      if (!campRes.ok || !campRes.data) {
+        throw new Error(campRes.error || 'Failed to fetch campaign');
+      }
+      setCampaign(campRes.data);
+
+      const leadsList = Array.isArray(leadsRes.data)
+        ? leadsRes.data
+        : (leadsRes.data && 'data' in leadsRes.data && Array.isArray(leadsRes.data.data))
+        ? leadsRes.data.data
         : [];
       setLeads(leadsList);
     } catch (err: unknown) {
@@ -109,12 +114,12 @@ export default function CampaignDetailPage() {
     if (!campaign) return;
     const newStatus: CampaignStatus = campaign.status === 'active' ? 'paused' : 'active';
     try {
-      const res = await fetch(`/api/campaigns/${id}`, {
+      const res = await safeFetchJson(`/api/campaigns/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus }),
       });
-      if (!res.ok) throw new Error('Failed to update status');
+      if (!res.ok) throw new Error(res.error || 'Failed to update status');
       setCampaign({ ...campaign, status: newStatus });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Status update failed';

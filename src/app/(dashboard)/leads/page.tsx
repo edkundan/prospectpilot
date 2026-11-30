@@ -20,6 +20,8 @@ import {
   Share2,
   Sparkles,
   Star,
+  Trash2,
+  CheckCircle2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -52,12 +54,109 @@ export default function LeadsPage() {
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
   const [crawlingLeadId, setCrawlingLeadId] = useState<string | null>(null);
+  const [deletingLeadId, setDeletingLeadId] = useState<string | null>(null);
+  const [selectedLeadIds, setSelectedLeadIds] = useState<Set<string>>(new Set());
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [successFeedback, setSuccessFeedback] = useState<string | null>(null);
 
   const handleCopyEmail = (emailStr: string, e: React.MouseEvent) => {
     e.stopPropagation();
     navigator.clipboard.writeText(emailStr);
     setCopiedEmail(emailStr);
     setTimeout(() => setCopiedEmail(null), 2000);
+  };
+
+  const handleToggleSelect = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setSelectedLeadIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSelectAllToggle = () => {
+    if (leads.length === 0) return;
+    const allSelected = leads.every((l) => selectedLeadIds.has(l.id));
+    if (allSelected) {
+      setSelectedLeadIds(new Set());
+    } else {
+      setSelectedLeadIds(new Set(leads.map((l) => l.id)));
+    }
+  };
+
+  const handleDeleteLead = async (leadId: string, businessName: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!confirm(`Are you sure you want to permanently delete "${businessName}"?`)) return;
+    setDeletingLeadId(leadId);
+    try {
+      const res = await safeFetchJson(`/api/leads/${leadId}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(res.error || 'Failed to delete lead');
+      setSuccessFeedback(`Lead "${businessName}" deleted successfully`);
+      setTimeout(() => setSuccessFeedback(null), 3000);
+      setSelectedLeadIds((prev) => {
+        const next = new Set(prev);
+        next.delete(leadId);
+        return next;
+      });
+      await fetchLeads();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Delete failed';
+      alert(msg);
+    } finally {
+      setDeletingLeadId(null);
+    }
+  };
+
+  const handleDeleteSelected = async () => {
+    if (selectedLeadIds.size === 0) return;
+    if (!confirm(`Are you sure you want to delete ${selectedLeadIds.size} selected lead(s)?`)) return;
+    setIsBulkDeleting(true);
+    try {
+      const res = await safeFetchJson<{ count?: number }>('/api/leads', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: Array.from(selectedLeadIds) }),
+      });
+      if (!res.ok) throw new Error(res.error || 'Failed to delete selected leads');
+      setSuccessFeedback(`Successfully deleted ${selectedLeadIds.size} lead(s)`);
+      setTimeout(() => setSuccessFeedback(null), 3000);
+      setSelectedLeadIds(new Set());
+      await fetchLeads();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Bulk delete failed';
+      alert(msg);
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
+
+  const handleDeleteAllLeads = async () => {
+    if (total === 0) return;
+    const confirmPrompt = selectedCampaign
+      ? `Are you sure you want to delete ALL ${total} leads in this campaign? This cannot be undone.`
+      : `Are you sure you want to delete ALL ${total} leads in your workspace? This cannot be undone.`;
+    if (!confirm(confirmPrompt)) return;
+    setIsBulkDeleting(true);
+    try {
+      const res = await safeFetchJson('/api/leads', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ all: true, campaign_id: selectedCampaign || undefined }),
+      });
+      if (!res.ok) throw new Error(res.error || 'Failed to delete all leads');
+      setSuccessFeedback('All leads deleted successfully');
+      setTimeout(() => setSuccessFeedback(null), 3000);
+      setSelectedLeadIds(new Set());
+      setPage(1);
+      await fetchLeads();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Delete all failed';
+      alert(msg);
+    } finally {
+      setIsBulkDeleting(false);
+    }
   };
 
   const handleQuickCrawl = async (leadId: string, e: React.MouseEvent) => {
@@ -161,7 +260,32 @@ export default function LeadsPage() {
             Real prospect database with domain deduplication and qualification scores.
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {selectedLeadIds.size > 0 ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleDeleteSelected}
+              disabled={isBulkDeleting}
+              className="text-xs gap-1.5 border-rose-800/70 bg-rose-950/40 text-rose-300 hover:bg-rose-900/50 hover:text-rose-100"
+            >
+              <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+              {isBulkDeleting ? 'Deleting...' : `Delete Selected (${selectedLeadIds.size})`}
+            </Button>
+          ) : total > 0 ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleDeleteAllLeads}
+              disabled={isBulkDeleting}
+              className="text-xs gap-1.5 border-slate-800 text-slate-400 hover:text-rose-400 hover:border-rose-900/60 hover:bg-rose-950/20"
+              title={selectedCampaign ? "Delete all leads in current campaign" : "Delete all leads in workspace"}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete All
+            </Button>
+          ) : null}
+
           <Button
             variant="outline"
             size="sm"
@@ -191,6 +315,13 @@ export default function LeadsPage() {
           </Button>
         </div>
       </div>
+
+      {successFeedback && (
+        <div className="rounded-xl bg-emerald-950/40 border border-emerald-800/60 p-3.5 flex items-center gap-2.5 text-emerald-300 text-sm">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          <span>{successFeedback}</span>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl bg-rose-950/40 border border-rose-800/60 p-4 flex items-center gap-3 text-rose-300 text-sm">
@@ -275,6 +406,15 @@ export default function LeadsPage() {
             <table className="w-full text-left text-xs text-slate-300">
               <thead className="border-b border-slate-800 bg-slate-900/80 uppercase tracking-wider text-[11px] text-slate-400 select-none">
                 <tr>
+                  <th className="w-10 px-3 py-3.5 text-center">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all leads on current page"
+                      checked={leads.length > 0 && leads.every((l) => selectedLeadIds.has(l.id))}
+                      onChange={handleSelectAllToggle}
+                      className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500/20 cursor-pointer accent-emerald-500"
+                    />
+                  </th>
                   <th className="px-5 py-3.5">
                     <button
                       onClick={() => {
@@ -313,19 +453,31 @@ export default function LeadsPage() {
                     </button>
                   </th>
                   <th className="px-4 py-3.5">Status</th>
-                  <th className="px-4 py-3.5 text-right">Action</th>
+                  <th className="px-5 py-3.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 {leads.map((lead) => {
                   const social = lead.social_presence;
                   const services = lead.recommended_services || [];
+                  const isSelected = selectedLeadIds.has(lead.id);
 
                   return (
                     <tr
                       key={lead.id}
-                      className="hover:bg-slate-900/50 transition-colors group"
+                      className={`hover:bg-slate-900/50 transition-colors group ${
+                        isSelected ? 'bg-emerald-950/15' : ''
+                      }`}
                     >
+                      <td className="w-10 px-3 py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${lead.business_name}`}
+                          checked={isSelected}
+                          onChange={(e) => handleToggleSelect(lead.id, e as unknown as React.MouseEvent)}
+                          className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500/20 cursor-pointer accent-emerald-500"
+                        />
+                      </td>
                       <td className="px-5 py-3.5 max-w-[220px]">
                         <div className="font-semibold text-slate-100 group-hover:text-emerald-400 transition-colors truncate">
                           <Link href={`/leads/${lead.id}`} title={lead.business_name}>
@@ -496,11 +648,27 @@ export default function LeadsPage() {
                       </td>
 
                       <td className="px-5 py-3.5 text-right">
-                        <Link href={`/leads/${lead.id}`}>
-                          <Button variant="outline" size="sm" className="h-7 text-xs text-slate-300 hover:text-emerald-300">
-                            Inspect
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Link href={`/leads/${lead.id}`}>
+                            <Button variant="outline" size="sm" className="h-7 text-xs text-slate-300 hover:text-emerald-300">
+                              Inspect
+                            </Button>
+                          </Link>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={(e) => handleDeleteLead(lead.id, lead.business_name, e)}
+                            disabled={deletingLeadId === lead.id}
+                            className="h-7 w-7 p-0 text-slate-400 hover:text-rose-400 hover:border-rose-800/60 hover:bg-rose-950/40"
+                            title={`Delete ${lead.business_name}`}
+                          >
+                            {deletingLeadId === lead.id ? (
+                              <RefreshCw className="h-3.5 w-3.5 animate-spin text-rose-400" />
+                            ) : (
+                              <Trash2 className="h-3.5 w-3.5" />
+                            )}
                           </Button>
-                        </Link>
+                        </div>
                       </td>
                     </tr>
                   );

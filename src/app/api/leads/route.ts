@@ -87,3 +87,38 @@ export async function POST(request: Request) {
     );
   }
 }
+
+export async function DELETE(request: Request) {
+  try {
+    const userId = await getAuthenticatedUserId();
+    const body = await request.json();
+    const { ids, all, campaign_id } = body;
+
+    if (all) {
+      const deletedCount = await LeadService.deleteAllLeads(campaign_id, userId);
+      return NextResponse.json({
+        success: true,
+        count: deletedCount,
+        message: 'All leads deleted successfully',
+      });
+    }
+
+    if (Array.isArray(ids) && ids.length > 0) {
+      const count = await LeadService.deleteLeads(ids, userId);
+      return NextResponse.json({
+        success: true,
+        count,
+        message: `Successfully deleted ${count} leads`,
+      });
+    }
+
+    return NextResponse.json(
+      { success: false, error: 'Please specify an array of lead IDs to delete, or all: true' },
+      { status: 400 }
+    );
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to delete leads';
+    console.error('DELETE /api/leads error:', error);
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
+  }
+}

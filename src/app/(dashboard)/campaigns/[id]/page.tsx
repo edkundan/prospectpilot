@@ -22,6 +22,7 @@ import {
   Check,
   ExternalLink,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -47,6 +48,23 @@ export default function CampaignDetailPage() {
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
   const [isBatchCrawling, setIsBatchCrawling] = useState(false);
   const [crawlMessage, setCrawlMessage] = useState<string | null>(null);
+  const [deletingLeadId, setDeletingLeadId] = useState<string | null>(null);
+
+  const handleDeleteLead = async (leadId: string, businessName: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!confirm(`Are you sure you want to permanently delete "${businessName}"?`)) return;
+    setDeletingLeadId(leadId);
+    try {
+      const res = await safeFetchJson(`/api/leads/${leadId}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(res.error || 'Failed to delete lead');
+      await loadData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Delete failed';
+      alert(msg);
+    } finally {
+      setDeletingLeadId(null);
+    }
+  };
 
   const handleCopyEmail = (emailStr: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -496,11 +514,27 @@ export default function CampaignDetailPage() {
                           <StatusBadge status={lead.lead_status} size="sm" />
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <Link href={`/leads/${lead.id}`}>
-                            <Button variant="ghost" size="sm" className="text-xs h-7 text-emerald-400">
-                              View
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Link href={`/leads/${lead.id}`}>
+                              <Button variant="ghost" size="sm" className="text-xs h-7 text-emerald-400">
+                                View
+                              </Button>
+                            </Link>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={(e) => handleDeleteLead(lead.id, lead.business_name, e)}
+                              disabled={deletingLeadId === lead.id}
+                              className="h-7 w-7 p-0 text-slate-400 hover:text-rose-400 hover:bg-rose-950/40"
+                              title={`Delete ${lead.business_name}`}
+                            >
+                              {deletingLeadId === lead.id ? (
+                                <RefreshCw className="h-3.5 w-3.5 animate-spin text-rose-400" />
+                              ) : (
+                                <Trash2 className="h-3.5 w-3.5" />
+                              )}
                             </Button>
-                          </Link>
+                          </div>
                         </td>
                       </tr>
                     );

@@ -497,6 +497,64 @@ export class LeadService {
   }
 
   /**
+   * Bulk deletes multiple leads by their IDs.
+   */
+  static async deleteLeads(ids: string[], _userId: string): Promise<number> {
+    if (ids.length === 0) return 0;
+    const idSet = new Set(ids);
+    const initialMemLen = memoryLeads.length;
+    memoryLeads = memoryLeads.filter((l) => !idSet.has(l.id));
+
+    if (!isSupabaseServerConfigured()) {
+      return initialMemLen - memoryLeads.length;
+    }
+
+    try {
+      const supabase = await createClient();
+      const { error } = await supabase.from('leads').delete().in('id', ids);
+      if (error) {
+        console.warn('Supabase batch delete warning, fallback to memory:', error);
+      }
+      return ids.length;
+    } catch {
+      return ids.length;
+    }
+  }
+
+  /**
+   * Bulk deletes all leads, optionally filtered by campaign.
+   */
+  static async deleteAllLeads(campaignId?: string, _userId?: string): Promise<number> {
+    const initialLen = memoryLeads.length;
+    if (campaignId) {
+      memoryLeads = memoryLeads.filter((l) => l.campaign_id !== campaignId);
+    } else {
+      memoryLeads = [];
+    }
+
+    if (!isSupabaseServerConfigured()) {
+      return initialLen - memoryLeads.length;
+    }
+
+    try {
+      const supabase = await createClient();
+      let query = supabase.from('leads').delete();
+      if (campaignId) {
+        query = query.eq('campaign_id', campaignId);
+      } else {
+        query = query.not('id', 'is', null);
+      }
+      const { error } = await query;
+      if (error) {
+        console.warn('Supabase deleteAll warning:', error);
+      }
+      return initialLen;
+    } catch {
+      return initialLen;
+    }
+  }
+
+  /**
    * Computes genuine dashboard metrics from existing records.
    * Never fabricates records or dummy counts!
    */

@@ -42,13 +42,18 @@ export class DiscoveryService {
     configured: boolean;
     isDefault: boolean;
   }> {
+    const isLocalConfigured = localSystemProvider.isConfigured();
     const isGoogleConfigured = googleProvider.isConfigured();
 
     return Array.from(providersRegistry.values()).map((p) => ({
       id: p.id,
       name: p.name,
       configured: p.isConfigured(),
-      isDefault: isGoogleConfigured ? p.id === 'google_places' : p.id === 'local_system',
+      isDefault: isLocalConfigured
+        ? p.id === 'local_system'
+        : isGoogleConfigured
+        ? p.id === 'google_places'
+        : p.id === 'sandbox',
     }));
   }
 
@@ -75,13 +80,17 @@ export class DiscoveryService {
   ): Promise<DiscoveryJobStatus> {
     const jobId = crypto.randomUUID();
 
-    // Determine provider: use preferred if specified, otherwise google_places if configured, else sandbox
+    // Determine provider: use preferred if specified, otherwise local_system if Chrome is available, else google_places
     let providerId = preferredProviderId;
     if (!providerId) {
-      providerId = googleProvider.isConfigured() ? 'google_places' : 'sandbox';
+      providerId = localSystemProvider.isConfigured()
+        ? 'local_system'
+        : googleProvider.isConfigured()
+        ? 'google_places'
+        : 'sandbox';
     }
 
-    const provider = providersRegistry.get(providerId) || sandboxProvider;
+    const provider = providersRegistry.get(providerId) || localSystemProvider;
 
     const job: DiscoveryJobStatus = {
       id: jobId,
@@ -145,6 +154,28 @@ export class DiscoveryService {
         await Promise.all(
           chunk.map(async (raw) => {
             try {
+              const meta = raw.metadata || {};
+              const hasRealSocialOrRating =
+                meta.googleRating != null ||
+                meta.googlePlaceUrl != null ||
+                (meta.socialLinks && Object.keys(meta.socialLinks as object).length > 0);
+
+              const realDataNote = hasRealSocialOrRating
+                ? `[REAL_DATA]${JSON.stringify({
+                    googleRating: meta.googleRating ?? null,
+                    googleReviewsCount: meta.googleReviewsCount ?? null,
+                    googlePlaceUrl: meta.googlePlaceUrl ?? null,
+                    socialLinks: meta.socialLinks ?? {},
+                  })}[/REAL_DATA]`
+                : null;
+
+              const websiteStatus =
+                meta.websiteReachable === true
+                  ? 'active'
+                  : raw.website && meta.websiteReachable === false
+                  ? 'unreachable'
+                  : 'unknown';
+
               const validated = createLeadSchema.parse({
                 business_name: raw.businessName,
                 website: raw.website || null,
@@ -157,9 +188,10 @@ export class DiscoveryService {
                 country: raw.country || criteria.country || 'United States',
                 category: raw.category || criteria.businessCategory,
                 source: raw.source || provider.id,
-                website_status: 'unknown',
+                website_status: websiteStatus,
                 lead_score: criteria.minimumScore || 65,
                 lead_status: 'New',
+                notes: realDataNote,
               });
 
               await LeadService.createLead(userId, validated);

@@ -28,7 +28,7 @@ export default function DiscoveryPage() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('');
   const [providers, setProviders] = useState<ProviderOption[]>([]);
-  const [selectedProvider, setSelectedProvider] = useState<string>('sandbox');
+  const [selectedProvider, setSelectedProvider] = useState<string>('local_system');
   const [batchCount, setBatchCount] = useState<number>(10);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRunning, setIsRunning] = useState<boolean>(false);

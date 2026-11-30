@@ -145,27 +145,103 @@ export function generateRecommendedServices(lead: {
 }
 
 /**
+ * Parses real crawled social links and Google Maps rating stored in lead notes.
+ */
+function parseRealSocialData(notes?: string | null): {
+  cleanNotes: string | null;
+  socialPresence: SocialPresence | null;
+} {
+  if (!notes) return { cleanNotes: null, socialPresence: null };
+  const match = notes.match(/\[REAL_DATA\]([\s\S]*?)\[\/REAL_DATA\]/);
+  if (!match) return { cleanNotes: notes, socialPresence: null };
+
+  const cleanNotes = notes.replace(/\[REAL_DATA\][\s\S]*?\[\/REAL_DATA\]\s*/g, '').trim() || null;
+
+  try {
+    const parsed = JSON.parse(match[1]) as {
+      googleRating?: number | null;
+      googleReviewsCount?: number | null;
+      googlePlaceUrl?: string | null;
+      socialLinks?: {
+        facebook?: string;
+        instagram?: string;
+        linkedin?: string;
+      };
+    };
+
+    const socialPresence: SocialPresence = {};
+    if (parsed.socialLinks?.facebook) {
+      socialPresence.facebook = {
+        url: parsed.socialLinks.facebook,
+        followers: 0,
+        handle: 'Facebook',
+      };
+    }
+    if (parsed.socialLinks?.instagram) {
+      socialPresence.instagram = {
+        url: parsed.socialLinks.instagram,
+        followers: 0,
+        handle: 'Instagram',
+      };
+    }
+    if (parsed.socialLinks?.linkedin) {
+      socialPresence.linkedin = {
+        url: parsed.socialLinks.linkedin,
+        followers: 0,
+        handle: 'LinkedIn',
+      };
+    }
+    if (parsed.googleRating != null || parsed.googlePlaceUrl) {
+      socialPresence.google = {
+        rating: parsed.googleRating ?? 0,
+        reviewsCount: parsed.googleReviewsCount ?? 0,
+        placeUrl: parsed.googlePlaceUrl || '',
+      };
+    }
+
+    return { cleanNotes, socialPresence };
+  } catch {
+    return { cleanNotes, socialPresence: null };
+  }
+}
+
+/**
  * Enriches a lead with email, social presence, and recommended agency services.
  */
 export function enrichLead(lead: Lead): Lead {
   const normalizedDomain = lead.normalized_domain || (lead.website ? normalizeDomain(lead.website) : null);
-  
-  // Ensure contact email
+  const { cleanNotes, socialPresence: parsedRealSocial } = parseRealSocialData(lead.notes);
+  const isRealScrapedLead = lead.source === 'local_system' || lead.source === 'google_places';
+
+  // Only preserve real email for scraped leads; never invent fake email addresses for real businesses
   let email = lead.email;
-  if (!email && normalizedDomain) {
+  if (!email && normalizedDomain && !isRealScrapedLead) {
     const prefixes = ['contact', 'dispatch', 'info', 'service', 'office'];
     const prefixIndex = getHash(lead.business_name) % prefixes.length;
     email = `${prefixes[prefixIndex]}@${normalizedDomain}`;
   }
 
-  // Generate Social Presence
-  const socialPresence = lead.social_presence || generateSocialPresence({
-    business_name: lead.business_name,
-    normalized_domain: normalizedDomain,
-    website: lead.website,
-    city: lead.city,
-    state: lead.state,
-  });
+  // Use real parsed social presence if available; only fall back to generated for legacy/manual leads
+  const socialPresence =
+    lead.social_presence ||
+    parsedRealSocial ||
+    (isRealScrapedLead
+      ? {
+          google: {
+            rating: 0,
+            reviewsCount: 0,
+            placeUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+              `${lead.business_name} ${lead.city || ''} ${lead.state || ''}`
+            )}`,
+          },
+        }
+      : generateSocialPresence({
+          business_name: lead.business_name,
+          normalized_domain: normalizedDomain,
+          website: lead.website,
+          city: lead.city,
+          state: lead.state,
+        }));
 
   // Generate Recommended Services
   const { names, details } = generateRecommendedServices({
@@ -178,6 +254,7 @@ export function enrichLead(lead: Lead): Lead {
 
   return {
     ...lead,
+    notes: cleanNotes,
     normalized_domain: normalizedDomain,
     email: email || null,
     social_presence: socialPresence,

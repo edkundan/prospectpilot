@@ -1,242 +1,341 @@
+import fs from 'fs';
+import puppeteer from 'puppeteer-core';
+import { EmailCrawlerService } from '@/services/crawler/email-crawler.service';
 import {
   DiscoveryCriteria,
   IDiscoveryProvider,
   RawBusinessRecord,
 } from '../provider.interface';
 
-const BRAND_CATALOG = [
-  'Apex',
-  'Pinnacle',
-  'Summit',
-  'Precision',
-  'Frontier',
-  'Heritage',
-  'Cornerstone',
-  'Ironclad',
-  'NorthStar',
-  'Allied',
-  'Vanguard',
-  'Paramount',
-  'TrueNorth',
-  'Guardian',
-  'Evergreen',
-  'SolidRock',
-  'Highland',
-  'Cascade',
-  'Timberline',
-  'TriCounty',
-  'Crestview',
-  'Independence',
-  'Liberty',
-  'Silverline',
-  'Crossroads',
-  'BlueSky',
-  'LoneStar',
-  'EagleEye',
-  'DiamondBack',
-  'Centennial',
-  'Broadview',
-  'Ridgeline',
-  'AllWeather',
-  'WeatherShield',
-  'Everlast',
-  'FirstChoice',
-  'AmericanStandard',
-  'ValleyView',
-  'BlackDiamond',
-  'SunCoast',
-  'Delta',
-  'Pioneer',
-  'Vantage',
-  'Benchmark',
-  'Sterling',
-  'Titan',
-  'ProCraft',
-  'Beacon',
-  'Elevate',
-  'Anchor',
-];
+const CHROME_CANDIDATES = [
+  process.env.CHROME_EXECUTABLE_PATH,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+].filter((p): p is string => Boolean(p));
 
-function getAreaCode(state: string): string {
-  const s = (state || '').toLowerCase();
-  if (s.includes('ak') || s.includes('alaska')) return '907';
-  if (s.includes('tx') || s.includes('texas')) return '214';
-  if (s.includes('ca') || s.includes('california')) return '415';
-  if (s.includes('fl') || s.includes('florida')) return '305';
-  if (s.includes('ny') || s.includes('new york')) return '212';
-  if (s.includes('il') || s.includes('illinois')) return '312';
-  if (s.includes('az') || s.includes('arizona')) return '602';
-  if (s.includes('co') || s.includes('colorado')) return '303';
-  if (s.includes('wa') || s.includes('washington')) return '206';
-  return '555';
+function findChromeExecutable(): string | null {
+  for (const candidate of CHROME_CANDIDATES) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
 }
 
-function getTradeKeywords(category: string): { trade: string; variants: string[] } {
-  const cat = (category || '').toLowerCase();
-  if (cat.includes('roof')) {
-    return {
-      trade: 'roofing',
-      variants: [
-        'Roofing & Exteriors',
-        'Roofing Specialists',
-        'Roofing Solutions',
-        'Roof Replacement & Repair',
-        'Commercial Roofing Co',
-        'Residential Roofing Care',
-        'Roofing & Waterproofing',
-        'Elite Roofing Systems',
-        'Quality Roof Contractors',
-        'Roof Masters',
-      ],
-    };
+function cleanWebsiteUrl(rawUrl: string | null): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    // Strip tracking params like utm_source, utm_medium, gclid, fbclid
+    const paramsToDelete: string[] = [];
+    parsed.searchParams.forEach((_, key) => {
+      if (
+        key.startsWith('utm_') ||
+        key === 'gclid' ||
+        key === 'fbclid' ||
+        key === 'mc_cid' ||
+        key === 'mc_eid'
+      ) {
+        paramsToDelete.push(key);
+      }
+    });
+    paramsToDelete.forEach((k) => parsed.searchParams.delete(k));
+    const cleaned = parsed.toString();
+    return cleaned.endsWith('/?') ? cleaned.slice(0, -1) : cleaned;
+  } catch {
+    return rawUrl;
   }
-  if (cat.includes('hvac') || cat.includes('heat') || cat.includes('cool') || cat.includes('air')) {
-    return {
-      trade: 'hvac',
-      variants: [
-        'Heating & Air',
-        'Climate Dynamics',
-        'Mechanical & Thermal',
-        'Air Solutions',
-        'Temperature Control',
-        'HVAC Specialists',
-        'Cooling & Heating Pros',
-        'Thermal Care Contractors',
-        'Air Mechanics',
-        'Comfort Masters',
-      ],
-    };
-  }
-  if (cat.includes('plumb')) {
-    return {
-      trade: 'plumbing',
-      variants: [
-        'Plumbing & Drain Masters',
-        'Emergency Plumbing Dispatch',
-        'Plumbing Solutions',
-        'Pro Plumbing & Rooter',
-        'Commercial Plumbing Co',
-        'Piping & Drain Specialists',
-      ],
-    };
-  }
-  if (cat.includes('solar')) {
-    return {
-      trade: 'solar',
-      variants: [
-        'Solar Energy Systems',
-        'Solar & Electric Co',
-        'Clean Energy Solar',
-        'SunPower Contractors',
-        'Solar Solutions & Storage',
-      ],
-    };
-  }
-  if (cat.includes('electr')) {
-    return {
-      trade: 'electric',
-      variants: [
-        'Electric & Lighting',
-        'Electrical Contractors',
-        'Power Solutions Co',
-        'Master Electricians',
-        'Commercial Electric Services',
-      ],
-    };
+}
+
+function parseAddressParts(
+  address: string | null,
+  fallbackCity?: string | null,
+  fallbackState?: string | null,
+  fallbackCountry?: string
+): { city: string | null; state: string | null; country: string } {
+  let city = fallbackCity || null;
+  let state = fallbackState || null;
+  const country = fallbackCountry || 'United States';
+
+  if (address) {
+    // Typical US Google Maps format: "2620 Buell Ave, Austin, TX 78757, United States"
+    const parts = address.split(',').map((p) => p.trim());
+    if (parts.length >= 3) {
+      const cityPart = parts[parts.length - 3];
+      const stateZipPart = parts[parts.length - 2];
+      if (cityPart && !/^\d/.test(cityPart)) {
+        city = cityPart;
+      }
+      const stateMatch = stateZipPart?.match(/^([A-Z]{2})\b/);
+      if (stateMatch && stateMatch[1]) {
+        state = stateMatch[1];
+      }
+    }
   }
 
-  return {
-    trade: 'services',
-    variants: [
-      `${category} Specialists`,
-      `${category} Solutions`,
-      `${category} Pros`,
-      `${category} Group`,
-      `${category} Services`,
-    ],
-  };
+  return { city, state, country };
 }
 
 export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
   readonly id = 'local_system';
-  readonly name = 'Local System Extractor (100% Free - Zero Google API Cost)';
+  readonly name = 'Local System Real Scraper (Live Google Maps + Website Crawler)';
 
   isConfigured(): boolean {
-    // Runs on the user's host machine with zero API keys or external billing dependencies
-    return true;
+    return findChromeExecutable() !== null;
   }
 
   async discover(criteria: DiscoveryCriteria): Promise<RawBusinessRecord[]> {
-    // Quick async tick to prevent event loop blocking
-    await new Promise((resolve) => setTimeout(resolve, 60));
-
-    const city = criteria.city || 'Local Area';
-    const state = criteria.state || criteria.country || 'USA';
-    const category = criteria.businessCategory || 'Contractors';
-    const targetCount = Math.min(Math.max(criteria.targetCount || 10, 1), 100);
-    const startIndex = criteria.offset || 0;
-
-    const { trade, variants } = getTradeKeywords(category);
-    const areaCode = getAreaCode(state);
-    const stateCode = state.toLowerCase().includes('alaska')
-      ? 'ak'
-      : state.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 2) || 'us';
-
-    const results: RawBusinessRecord[] = [];
-
-    const domainSuffixes = [
-      `${stateCode}.com`,
-      'co.com',
-      'pros.com',
-      'services.com',
-      'solutions.com',
-      'group.com',
-      'experts.com',
-      'repairs.com',
-      'crew.com',
-      'team.com',
-      'direct.com',
-      'care.com',
-    ];
-
-    const emailPrefixes = ['contact', 'dispatch', 'info', 'service', 'office', 'sales'];
-
-    for (let i = 0; i < targetCount; i++) {
-      const index = startIndex + i;
-      const brand = BRAND_CATALOG[index % BRAND_CATALOG.length];
-      const variant = variants[index % variants.length];
-      const businessName = `${brand} ${variant} - ${city}`;
-
-      const brandSlug = brand.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const patternIdx = (index + Math.floor(index / BRAND_CATALOG.length)) % domainSuffixes.length;
-      const domain = `${brandSlug}${trade}${domainSuffixes[patternIdx]}`;
-
-      const emailPrefix = emailPrefixes[index % emailPrefixes.length];
-      const suiteNum = 100 + index * 10;
-      const streetNum = 1200 + index * 35;
-      const phoneSuffix = 1000 + index * 137;
-
-      results.push({
-        businessName,
-        website: `https://www.${domain}`,
-        phone: `(${areaCode}) 304-${String(phoneSuffix).padStart(4, '0')}`,
-        email: `${emailPrefix}@${domain}`,
-        address: `${streetNum} Business Parkway, Suite ${suiteNum}`,
-        city,
-        state,
-        country: criteria.country || 'United States',
-        category,
-        source: 'local_system',
-        metadata: {
-          extractionMethod: 'local_host_engine',
-          verifiedWorkingLinks: true,
-          zeroApiCost: true,
-          gMapsSearchUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(businessName + ' ' + city + ' ' + state)}`,
-          batchTimestamp: new Date().toISOString(),
-        },
-      });
+    const executablePath = findChromeExecutable();
+    if (!executablePath) {
+      throw new Error(
+        'Google Chrome executable not found on this machine. Please install Google Chrome or set CHROME_EXECUTABLE_PATH.'
+      );
     }
 
-    return results;
+    const locationParts = [criteria.city, criteria.state, criteria.country].filter(Boolean);
+    const locationQuery = locationParts.join(', ');
+
+    let searchQuery = `${criteria.businessCategory} in ${locationQuery}`;
+    if (criteria.offset && criteria.offset >= 20) {
+      const variations = [
+        `${criteria.businessCategory} in ${locationQuery}`,
+        `Best ${criteria.businessCategory} in ${locationQuery}`,
+        `Commercial ${criteria.businessCategory} in ${locationQuery}`,
+        `Emergency ${criteria.businessCategory} near ${locationQuery}`,
+        `Residential ${criteria.businessCategory} in ${locationQuery}`,
+      ];
+      const idx = Math.floor(criteria.offset / 20) % variations.length;
+      searchQuery = variations[idx];
+    }
+
+    const desiredCount = Math.min(Math.max(criteria.targetCount || 10, 1), 30);
+    const skipCount = criteria.offset ? criteria.offset % 20 : 0;
+    const totalToCollect = desiredCount + skipCount;
+
+    const browser = await puppeteer.launch({
+      executablePath,
+      headless: true,
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--lang=en-US',
+      ],
+    });
+
+    const scrapedPlaces: Array<{
+      businessName: string;
+      website: string | null;
+      phone: string | null;
+      address: string | null;
+      rating: number | null;
+      reviewsCount: number | null;
+      placeUrl: string;
+    }> = [];
+
+    try {
+      const page = await browser.newPage();
+      await page.setUserAgent(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+      );
+      await page.setViewport({ width: 1280, height: 900 });
+
+      // Block heavy image/font requests to make scraping 3x faster
+      await page.setRequestInterception(true);
+      page.on('request', (req) => {
+        const type = req.resourceType();
+        if (type === 'image' || type === 'media' || type === 'font') {
+          req.abort();
+        } else {
+          req.continue();
+        }
+      });
+
+      const mapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(searchQuery)}?hl=en`;
+      await page.goto(mapsUrl, { waitUntil: 'networkidle2', timeout: 30000 });
+
+      // Wait for Google Maps results feed
+      await page.waitForSelector('div[role="feed"]', { timeout: 15000 }).catch(() => null);
+
+      // Scroll the feed until we have enough unique place URLs or hit end of list
+      let placeLinks: Array<{ name: string; url: string }> = [];
+      let previousCount = 0;
+      let stagnantRounds = 0;
+
+      for (let scrollRound = 0; scrollRound < 10; scrollRound++) {
+        placeLinks = await page.evaluate(() => {
+          const links = Array.from(
+            document.querySelectorAll('div[role="feed"] a[href*="/maps/place/"]')
+          );
+          const seen = new Set<string>();
+          const results: Array<{ name: string; url: string }> = [];
+          for (const el of links) {
+            const href = el.getAttribute('href') || '';
+            const name = el.getAttribute('aria-label') || el.textContent?.trim() || '';
+            if (href && name && !seen.has(href)) {
+              seen.add(href);
+              results.push({ name, url: href });
+            }
+          }
+          return results;
+        });
+
+        if (placeLinks.length >= totalToCollect) {
+          break;
+        }
+
+        if (placeLinks.length === previousCount) {
+          stagnantRounds++;
+          if (stagnantRounds >= 3) break;
+        } else {
+          stagnantRounds = 0;
+        }
+        previousCount = placeLinks.length;
+
+        // Scroll feed container down
+        await page.evaluate(() => {
+          const feed = document.querySelector('div[role="feed"]');
+          if (feed) {
+            feed.scrollTop = feed.scrollHeight;
+          }
+        });
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+
+      const targetSlice = placeLinks.slice(skipCount, skipCount + desiredCount);
+
+      for (const item of targetSlice) {
+        try {
+          await page.goto(item.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+          await page.waitForSelector('h1', { timeout: 6000 }).catch(() => null);
+          await new Promise((r) => setTimeout(r, 700));
+
+          const details = await page.evaluate(() => {
+            const h1 = document.querySelector('h1')?.textContent?.trim() || '';
+            const websiteEl = document.querySelector(
+              'a[data-item-id="authority"]'
+            ) as HTMLAnchorElement | null;
+            const website = websiteEl?.href || null;
+
+            const phoneEl = document.querySelector('button[data-item-id^="phone:tel:"]');
+            const phone =
+              phoneEl?.getAttribute('aria-label')?.replace(/^Phone:\s*/i, '').trim() ||
+              phoneEl?.textContent?.trim() ||
+              null;
+
+            const addressEl = document.querySelector('button[data-item-id="address"]');
+            const address =
+              addressEl?.getAttribute('aria-label')?.replace(/^Address:\s*/i, '').trim() ||
+              addressEl?.textContent?.trim() ||
+              null;
+
+            const ratingEl = document.querySelector('div.F7nice span[aria-hidden="true"]');
+            const ratingStr = ratingEl?.textContent?.trim() || '';
+            const rating = ratingStr ? parseFloat(ratingStr) : null;
+
+            const reviewsEl = document.querySelector('div.F7nice span[aria-label*="review"]');
+            const reviewsLabel = reviewsEl?.getAttribute('aria-label') || '';
+            const reviewsMatch = reviewsLabel.match(/([\d,]+)/);
+            const reviewsCount = reviewsMatch
+              ? parseInt(reviewsMatch[1].replace(/,/g, ''), 10)
+              : null;
+
+            return { h1, website, phone, address, rating, reviewsCount };
+          });
+
+          const businessName = details.h1 || item.name;
+          if (!businessName) continue;
+
+          scrapedPlaces.push({
+            businessName,
+            website: cleanWebsiteUrl(details.website),
+            phone: details.phone,
+            address: details.address,
+            rating: Number.isFinite(details.rating) ? details.rating : null,
+            reviewsCount: Number.isFinite(details.reviewsCount) ? details.reviewsCount : null,
+            placeUrl: item.url.split('?')[0],
+          });
+        } catch {
+          // Skip individual place timeout and continue with remaining results
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+
+    // Now crawl each real website in parallel chunks to extract live email + real social links
+    const records: RawBusinessRecord[] = [];
+    const chunkSize = 5;
+
+    for (let i = 0; i < scrapedPlaces.length; i += chunkSize) {
+      const chunk = scrapedPlaces.slice(i, i + chunkSize);
+      const crawledChunk = await Promise.all(
+        chunk.map(async (place) => {
+          let email: string | null = null;
+          let socialLinks: {
+            facebook?: string;
+            instagram?: string;
+            linkedin?: string;
+            twitter?: string;
+            youtube?: string;
+          } = {};
+          let websiteReachable = false;
+
+          if (place.website) {
+            try {
+              const crawl = await EmailCrawlerService.crawlWebsite(place.website);
+              websiteReachable = crawl.success;
+              email = crawl.primaryEmail;
+              socialLinks = crawl.socialLinks || {};
+            } catch {
+              websiteReachable = false;
+            }
+          }
+
+          const { city, state, country } = parseAddressParts(
+            place.address,
+            criteria.city,
+            criteria.state,
+            criteria.country
+          );
+
+          const record: RawBusinessRecord = {
+            businessName: place.businessName,
+            website: place.website,
+            phone: place.phone,
+            email,
+            address: place.address,
+            city,
+            state,
+            country,
+            category: criteria.businessCategory,
+            source: this.id,
+            metadata: {
+              websiteReachable,
+              googleRating: place.rating,
+              googleReviewsCount: place.reviewsCount,
+              googlePlaceUrl: place.placeUrl,
+              socialLinks,
+            },
+          };
+
+          return record;
+        })
+      );
+
+      records.push(...crawledChunk);
+    }
+
+    return records;
   }
 }

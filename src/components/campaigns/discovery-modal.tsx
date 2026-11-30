@@ -40,7 +40,7 @@ export function DiscoveryModal({
   onComplete,
 }: DiscoveryModalProps) {
   const [providers, setProviders] = useState<ProviderOption[]>([]);
-  const [selectedProvider, setSelectedProvider] = useState<string>('sandbox');
+  const [selectedProvider, setSelectedProvider] = useState<string>('local_system');
   const [batchCount, setBatchCount] = useState<number>(10);
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [jobResult, setJobResult] = useState<DiscoveryJobStatus | null>(null);

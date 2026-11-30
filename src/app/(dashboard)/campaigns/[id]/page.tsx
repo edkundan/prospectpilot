@@ -365,7 +365,12 @@ export default function CampaignDetailPage() {
                 <thead className="border-b border-slate-800 bg-slate-900/60 uppercase tracking-wider text-[11px] text-slate-400">
                   <tr>
                     <th className="px-4 py-3">Business & Domain</th>
-                    <th className="px-4 py-3">Contact & Email</th>
+                    <th className="px-4 py-3">
+                      <div className="flex items-center gap-1 text-emerald-400">
+                        <Mail className="h-3 w-3" />
+                        Email & Contact
+                      </div>
+                    </th>
                     <th className="px-4 py-3">
                       <div className="flex items-center gap-1 text-slate-300">
                         <Share2 className="h-3 w-3 text-blue-400" />
@@ -411,17 +416,16 @@ export default function CampaignDetailPage() {
                           </div>
                         </td>
 
-                        <td className="px-4 py-3 space-y-1 min-w-[190px]">
-                          <div className="text-slate-200 font-medium">{lead.phone || '—'}</div>
+                        <td className="px-4 py-3 space-y-1.5 min-w-[200px]">
                           {lead.email ? (
                             <div className="flex items-center gap-1.5">
                               <a
                                 href={`mailto:${lead.email}`}
-                                className="flex items-center gap-1 text-[11px] text-emerald-400 hover:text-emerald-300 hover:underline font-mono"
+                                className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300 hover:underline font-mono"
                                 title={`Email ${lead.email}`}
                               >
-                                <Mail className="h-3 w-3 shrink-0" />
-                                <span className="truncate max-w-[140px]">{lead.email}</span>
+                                <Mail className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                                <span className="truncate max-w-[155px]">{lead.email}</span>
                               </a>
                               <button
                                 type="button"
@@ -444,17 +448,17 @@ export default function CampaignDetailPage() {
                               }
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/40 text-emerald-300 border border-emerald-800/50 hover:bg-emerald-900/40 text-[10px] transition-colors"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/50 text-emerald-300 border border-emerald-700/60 hover:bg-emerald-900/50 text-[11px] font-medium transition-colors"
                               title={lead.contact_page_url ? `Open Contact Us Page: ${lead.contact_page_url}` : 'Open Contractor Website'}
                             >
                               <span>{lead.contact_page_url ? 'Contact Us Page' : 'Website Contact'}</span>
-                              <ExternalLink className="h-2.5 w-2.5" />
+                              <ExternalLink className="h-3 w-3" />
                             </a>
                           ) : (
-                            <span className="text-[10px] text-slate-500 italic">No email</span>
+                            <span className="text-[11px] text-slate-500 italic">No email</span>
                           )}
-                          <div className="text-[10px] text-slate-400">
-                            {lead.city ? `${lead.city}, ` : ''}{lead.state || ''}
+                          <div className="text-[11px] text-slate-400 font-normal">
+                            {lead.phone || '—'} • {lead.city ? `${lead.city}, ` : ''}{lead.state || ''}
                           </div>
                         </td>
 

@@ -43,11 +43,18 @@ export async function POST(request: Request) {
       );
     }
 
-    const job = await DiscoveryService.runDiscovery(
-      userId,
-      { campaignId, ...criteria },
-      providerId
-    );
+    const job =
+      providerId === 'local_system'
+        ? await DiscoveryService.startDiscoveryAsync(
+            userId,
+            { campaignId, ...criteria },
+            providerId
+          )
+        : await DiscoveryService.runDiscovery(
+            userId,
+            { campaignId, ...criteria },
+            providerId
+          );
 
     return NextResponse.json({
       success: true,

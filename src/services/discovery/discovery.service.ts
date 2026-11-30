@@ -73,14 +73,38 @@ export class DiscoveryService {
    * 5. Lead persistence
    * 6. Progress and telemetry recording
    */
-  static async runDiscovery(
+  /**
+   * Starts a discovery job asynchronously in the background and returns the initial job status immediately
+   * so long-running browser scrapers never hit HTTP proxy timeouts.
+   */
+  static async startDiscoveryAsync(
     userId: string,
     criteria: DiscoveryCriteria,
     preferredProviderId?: string
   ): Promise<DiscoveryJobStatus> {
+    const { job, provider } = this.initJob(criteria, preferredProviderId);
+
+    if (!provider.isConfigured()) {
+      job.status = 'requires_provider';
+      job.message = `${provider.name} is not configured on this host.`;
+      job.completedAt = new Date().toISOString();
+      return job;
+    }
+
+    job.status = 'in_progress';
+    job.message = `Running ${provider.name} for ${criteria.businessCategory} in ${criteria.city || ''} ${criteria.state || ''}...`;
+
+    // Fire-and-forget background execution
+    void this.executeJob(job, userId, criteria, provider);
+    return job;
+  }
+
+  private static initJob(
+    criteria: DiscoveryCriteria,
+    preferredProviderId?: string
+  ): { job: DiscoveryJobStatus; provider: IDiscoveryProvider } {
     const jobId = crypto.randomUUID();
 
-    // Determine provider: use preferred if specified, otherwise local_system if Chrome is available, else google_places
     let providerId = preferredProviderId;
     if (!providerId) {
       providerId = localSystemProvider.isConfigured()
@@ -106,6 +130,15 @@ export class DiscoveryService {
     };
 
     jobStatuses.set(jobId, job);
+    return { job, provider };
+  }
+
+  static async runDiscovery(
+    userId: string,
+    criteria: DiscoveryCriteria,
+    preferredProviderId?: string
+  ): Promise<DiscoveryJobStatus> {
+    const { job, provider } = this.initJob(criteria, preferredProviderId);
 
     // If provider requires configuration and is not ready, do not fake
     if (!provider.isConfigured()) {
@@ -114,6 +147,16 @@ export class DiscoveryService {
       job.completedAt = new Date().toISOString();
       return job;
     }
+
+    return this.executeJob(job, userId, criteria, provider);
+  }
+
+  private static async executeJob(
+    job: DiscoveryJobStatus,
+    userId: string,
+    criteria: DiscoveryCriteria,
+    provider: IDiscoveryProvider
+  ): Promise<DiscoveryJobStatus> {
 
     try {
       job.status = 'in_progress';

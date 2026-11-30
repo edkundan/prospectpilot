@@ -88,8 +88,23 @@ export function DiscoveryModal({
         throw new Error(res.error || 'Discovery failed to launch');
       }
 
-      setJobResult(res.data);
-      if (res.data.status === 'completed' && res.data.recordsInserted > 0) {
+      let finalJob = res.data;
+      const pollStart = Date.now();
+      while (
+        (finalJob.status === 'in_progress' || finalJob.status === 'pending') &&
+        Date.now() - pollStart < 180000
+      ) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const statusRes = await safeFetchJson<DiscoveryJobStatus>(
+          `/api/discovery/status/${finalJob.id}`
+        );
+        if (statusRes.ok && statusRes.data) {
+          finalJob = statusRes.data;
+        }
+      }
+
+      setJobResult(finalJob);
+      if (finalJob.status === 'completed' && finalJob.recordsInserted > 0) {
         onComplete();
       }
     } catch (err: unknown) {

@@ -141,6 +141,15 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
         '--no-sandbox',
         '--disable-setuid-sandbox',
         '--disable-dev-shm-usage',
+        '--disable-gpu',
+        '--disable-software-rasterizer',
+        '--no-zygote',
+        '--disable-extensions',
+        '--disable-background-networking',
+        '--disable-default-apps',
+        '--disable-sync',
+        '--mute-audio',
+        '--js-flags=--max-old-space-size=256',
         '--lang=en-US',
       ],
     });
@@ -174,7 +183,7 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
       });
 
       const mapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(searchQuery)}?hl=en`;
-      await page.goto(mapsUrl, { waitUntil: 'networkidle2', timeout: 30000 });
+      await page.goto(mapsUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
       // Wait for Google Maps results feed
       await page.waitForSelector('div[role="feed"]', { timeout: 15000 }).catch(() => null);

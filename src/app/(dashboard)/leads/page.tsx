@@ -57,7 +57,41 @@ export default function LeadsPage() {
   const [deletingLeadId, setDeletingLeadId] = useState<string | null>(null);
   const [selectedLeadIds, setSelectedLeadIds] = useState<Set<string>>(new Set());
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [isSyncingSheets, setIsSyncingSheets] = useState(false);
   const [successFeedback, setSuccessFeedback] = useState<string | null>(null);
+
+  const handleSyncToGoogleSheets = async () => {
+    const savedWebhook =
+      typeof window !== 'undefined' ? localStorage.getItem('prospectpilot_gsheet_webhook') : null;
+    setIsSyncingSheets(true);
+    setError(null);
+    try {
+      const res = await safeFetchJson<{ syncedCount: number; message: string }>(
+        '/api/leads/sync-sheets',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ids: selectedLeadIds.size > 0 ? Array.from(selectedLeadIds) : undefined,
+            campaign_id: selectedCampaign || undefined,
+            lead_status: selectedStatus || undefined,
+            search: search.trim() || undefined,
+            webhookUrl: savedWebhook || undefined,
+          }),
+        }
+      );
+      if (!res.ok || !res.data) {
+        throw new Error(res.error || 'Failed to sync to Google Sheets');
+      }
+      setSuccessFeedback(res.data.message);
+      setTimeout(() => setSuccessFeedback(null), 5000);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Google Sheets sync failed';
+      setError(msg);
+    } finally {
+      setIsSyncingSheets(false);
+    }
+  };
 
   const handleCopyEmail = (emailStr: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -295,6 +329,21 @@ export default function LeadsPage() {
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleSyncToGoogleSheets}
+            disabled={isSyncingSheets || total === 0}
+            className="text-xs gap-1.5 border-sky-800/60 bg-sky-950/20 text-sky-400 hover:bg-sky-950/40"
+            title={selectedLeadIds.size > 0 ? `Push ${selectedLeadIds.size} selected lead(s) to Google Sheets` : 'Push all filtered leads directly to Google Sheets'}
+          >
+            <FileSpreadsheet className={`h-3.5 w-3.5 text-sky-400 ${isSyncingSheets ? 'animate-pulse' : ''}`} />
+            {isSyncingSheets
+              ? 'Syncing...'
+              : selectedLeadIds.size > 0
+              ? `Sync Selected (${selectedLeadIds.size}) to Sheet`
+              : 'Sync to Google Sheets'}
           </Button>
           <Button
             variant="outline"

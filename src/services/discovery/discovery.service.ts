@@ -1,5 +1,8 @@
 import { createLeadSchema } from '@/lib/validators/lead';
 import { LeadService } from '@/services/leads/lead.service';
+import { GoogleSheetsService } from '@/services/integrations/google-sheets.service';
+import { enrichLead } from '@/lib/utils/lead-enrichment';
+import { Lead } from '@/types';
 import {
   DiscoveryCriteria,
   DiscoveryJobStatus,
@@ -191,6 +194,7 @@ export class DiscoveryService {
       }
 
       // 2. Process records concurrently in parallel chunks for maximum throughput and low latency
+      const insertedLeads: Lead[] = [];
       const chunkSize = 5;
       for (let i = 0; i < rawRecords.length; i += chunkSize) {
         const chunk = rawRecords.slice(i, i + chunkSize);
@@ -244,7 +248,8 @@ export class DiscoveryService {
                 notes: realDataNote,
               });
 
-              await LeadService.createLead(userId, validated);
+              const created = await LeadService.createLead(userId, validated);
+              insertedLeads.push(enrichLead(created));
               job.recordsInserted++;
             } catch (recordErr: unknown) {
               const msg = recordErr instanceof Error ? recordErr.message : String(recordErr);
@@ -258,8 +263,19 @@ export class DiscoveryService {
         );
       }
 
+      // 3. Auto-sync newly discovered leads to Google Sheets if webhook is configured
+      let sheetsNote = '';
+      if (insertedLeads.length > 0 && GoogleSheetsService.getWebhookUrl()) {
+        const sheetRes = await GoogleSheetsService.pushLeads(insertedLeads);
+        if (sheetRes.success) {
+          sheetsNote = ` Auto-synced ${sheetRes.added} lead(s) to Google Sheets.`;
+        } else if (sheetRes.error) {
+          job.errors.push(`Google Sheets Sync: ${sheetRes.error}`);
+        }
+      }
+
       job.status = 'completed';
-      job.message = `Discovery finished: ${job.recordsInserted} leads captured into database (${job.duplicatesSkipped} duplicates filtered).`;
+      job.message = `Discovery finished: ${job.recordsInserted} leads captured into database (${job.duplicatesSkipped} duplicates filtered).${sheetsNote}`;
       job.completedAt = new Date().toISOString();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

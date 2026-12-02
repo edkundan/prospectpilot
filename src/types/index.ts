@@ -64,6 +64,8 @@ export interface AgencyServiceRecommendation {
   monthlyValueEstimate: string;
 }
 
+export type LeadPriority = '1st' | '2nd' | '3rd';
+
 export interface Lead {
   id: string;
   user_id: string;
@@ -82,6 +84,7 @@ export interface Lead {
   website_status: WebsiteStatus;
   lead_score: number;
   lead_status: LeadStatus;
+  priority?: LeadPriority | null;
   notes: string | null;
   created_at: string;
   updated_at: string;

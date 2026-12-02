@@ -1,4 +1,4 @@
-import { Lead, SocialPresence, AgencyServiceRecommendation } from '@/types';
+import { Lead, LeadPriority, SocialPresence, AgencyServiceRecommendation } from '@/types';
 import { normalizeDomain } from './domain';
 
 // Seeded pseudo-random generator so a specific business always gets consistent, deterministic data
@@ -149,6 +149,7 @@ export function generateRecommendedServices(lead: {
  */
 export interface RealLeadMetadata {
   email?: string | null;
+  priority?: LeadPriority | null;
   googleRating?: number | null;
   googleReviewsCount?: number | null;
   googlePlaceUrl?: string | null;
@@ -164,7 +165,7 @@ export interface RealLeadMetadata {
 }
 
 /**
- * Merges real metadata (email, contactPageUrl, socialLinks, rating) into lead notes
+ * Merges real metadata (email, priority, contactPageUrl, socialLinks, rating) into lead notes
  * so it persists reliably in Supabase even if optional columns are not yet migrated.
  */
 export function mergeRealDataIntoNotes(
@@ -187,6 +188,7 @@ export function mergeRealDataIntoNotes(
   const merged: RealLeadMetadata = {
     ...current,
     ...(patch.email !== undefined ? { email: patch.email } : {}),
+    ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
     ...(patch.googleRating !== undefined ? { googleRating: patch.googleRating } : {}),
     ...(patch.googleReviewsCount !== undefined ? { googleReviewsCount: patch.googleReviewsCount } : {}),
     ...(patch.googlePlaceUrl !== undefined ? { googlePlaceUrl: patch.googlePlaceUrl } : {}),
@@ -207,10 +209,11 @@ function parseRealSocialData(notes?: string | null): {
   socialPresence: SocialPresence | null;
   contactPageUrl: string | null;
   extractedEmail: string | null;
+  extractedPriority: LeadPriority | null;
 } {
-  if (!notes) return { cleanNotes: null, socialPresence: null, contactPageUrl: null, extractedEmail: null };
+  if (!notes) return { cleanNotes: null, socialPresence: null, contactPageUrl: null, extractedEmail: null, extractedPriority: null };
   const match = notes.match(/\[REAL_DATA\]([\s\S]*?)\[\/REAL_DATA\]/);
-  if (!match) return { cleanNotes: notes, socialPresence: null, contactPageUrl: null, extractedEmail: null };
+  if (!match) return { cleanNotes: notes, socialPresence: null, contactPageUrl: null, extractedEmail: null, extractedPriority: null };
 
   const cleanNotes = notes.replace(/\[REAL_DATA\][\s\S]*?\[\/REAL_DATA\]\s*/g, '').trim() || null;
 
@@ -252,9 +255,10 @@ function parseRealSocialData(notes?: string | null): {
       socialPresence,
       contactPageUrl: parsed.contactPageUrl || null,
       extractedEmail: parsed.email || null,
+      extractedPriority: parsed.priority || null,
     };
   } catch {
-    return { cleanNotes, socialPresence: null, contactPageUrl: null, extractedEmail: null };
+    return { cleanNotes, socialPresence: null, contactPageUrl: null, extractedEmail: null, extractedPriority: null };
   }
 }
 
@@ -263,7 +267,7 @@ function parseRealSocialData(notes?: string | null): {
  */
 export function enrichLead(lead: Lead): Lead {
   const normalizedDomain = lead.normalized_domain || (lead.website ? normalizeDomain(lead.website) : null);
-  const { cleanNotes, socialPresence: parsedRealSocial, contactPageUrl, extractedEmail } = parseRealSocialData(lead.notes);
+  const { cleanNotes, socialPresence: parsedRealSocial, contactPageUrl, extractedEmail, extractedPriority } = parseRealSocialData(lead.notes);
   const isRealScrapedLead = lead.source === 'local_system' || lead.source === 'google_places';
 
   // Only preserve real email for scraped leads; never invent fake email addresses for real businesses
@@ -310,6 +314,7 @@ export function enrichLead(lead: Lead): Lead {
     notes: cleanNotes,
     normalized_domain: normalizedDomain,
     email: email || null,
+    priority: lead.priority ?? extractedPriority ?? null,
     contact_page_url: lead.contact_page_url || contactPageUrl || null,
     social_presence: socialPresence,
     recommended_services: lead.recommended_services && lead.recommended_services.length > 0 ? lead.recommended_services : names,

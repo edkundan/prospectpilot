@@ -19,6 +19,7 @@ const SHEET_HEADERS = [
   'LinkedIn URL',
   'Lead Score',
   'Status',
+  'Priority',
   'Services to Pitch',
 ];
 
@@ -60,6 +61,7 @@ export class GoogleSheetsService {
       social?.linkedin?.url || '',
       lead.lead_score ?? 0,
       lead.lead_status || 'New',
+      lead.priority ? `${lead.priority} Priority` : 'Normal',
       services,
     ];
   }

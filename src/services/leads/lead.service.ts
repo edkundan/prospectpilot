@@ -366,7 +366,7 @@ export class LeadService {
         // Non-blocking activity log
       }
 
-      return data as Lead;
+      return enrichLead(data as Lead);
     } catch (err: unknown) {
       if (isResilientFallbackError(err)) {
         return createInMemory();
@@ -430,6 +430,23 @@ export class LeadService {
         updatePayload.normalized_domain = normalized;
       }
 
+      // Persist priority inside notes [REAL_DATA] so it works without extra DB column migration
+      if (input.priority !== undefined) {
+        delete updatePayload.priority;
+        const { data: existingRow } = await supabase
+          .from('leads')
+          .select('notes')
+          .eq('id', id)
+          .single();
+        const baseNotes =
+          (updatePayload.notes as string | null | undefined) !== undefined
+            ? (updatePayload.notes as string | null)
+            : (existingRow?.notes as string | null) ?? null;
+        updatePayload.notes = mergeRealDataIntoNotes(baseNotes, {
+          priority: input.priority,
+        });
+      }
+
       const { data, error } = await supabase
         .from('leads')
         .update(updatePayload)
@@ -477,7 +494,7 @@ export class LeadService {
         throw new Error(error.message);
       }
 
-      return data as Lead;
+      return enrichLead(data as Lead);
     } catch (err: unknown) {
       if (isResilientFallbackError(err)) {
         return updateInMemory();

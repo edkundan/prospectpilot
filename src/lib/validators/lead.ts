@@ -12,6 +12,7 @@ export const LeadStatusEnum = z.enum([
 ]);
 
 export const WebsiteStatusEnum = z.enum(['live', 'down', 'invalid', 'unknown']);
+export const LeadPriorityEnum = z.enum(['1st', '2nd', '3rd']);
 
 export const createLeadSchema = z.object({
   business_name: z
@@ -31,6 +32,7 @@ export const createLeadSchema = z.object({
   website_status: WebsiteStatusEnum.default('unknown'),
   lead_score: z.coerce.number().int().min(0).max(100).default(0),
   lead_status: LeadStatusEnum.default('New'),
+  priority: LeadPriorityEnum.optional().nullable(),
   notes: z.string().optional().nullable(),
 });
 

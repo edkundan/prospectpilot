@@ -22,6 +22,7 @@ import {
   Star,
   Trash2,
   CheckCircle2,
+  Flag,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -29,7 +30,7 @@ import { ScoreIndicator } from '@/components/ui/score-indicator';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { LeadModal } from '@/components/leads/lead-modal';
 import { ExportModal } from '@/components/leads/export-modal';
-import { Campaign, Lead } from '@/types';
+import { Campaign, Lead, LeadPriority } from '@/types';
 import { safeFetchJson } from '@/lib/utils/api-client';
 
 export default function LeadsPage() {
@@ -46,6 +47,7 @@ export default function LeadsPage() {
   const [search, setSearch] = useState('');
   const [selectedCampaign, setSelectedCampaign] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<string>('');
+  const [selectedPriority, setSelectedPriority] = useState<string>('');
   const [sortBy, setSortBy] = useState<'created_at' | 'lead_score' | 'business_name'>('created_at');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
@@ -59,6 +61,23 @@ export default function LeadsPage() {
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isSyncingSheets, setIsSyncingSheets] = useState(false);
   const [successFeedback, setSuccessFeedback] = useState<string | null>(null);
+
+  const handleSetPriority = async (leadId: string, priority: LeadPriority | null) => {
+    setLeads((prev) =>
+      prev.map((l) => (l.id === leadId ? { ...l, priority } : l))
+    );
+    try {
+      const res = await safeFetchJson(`/api/leads/${leadId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ priority }),
+      });
+      if (!res.ok) throw new Error(res.error || 'Failed to update priority');
+    } catch (err) {
+      console.error('Failed to update lead priority:', err);
+      await fetchLeads();
+    }
+  };
 
   const handleSyncToGoogleSheets = async () => {
     const savedWebhook =
@@ -384,7 +403,7 @@ export default function LeadsPage() {
 
       {/* Filter and Search Bar */}
       <Card className="p-4 bg-[#0c1322]">
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
           <form onSubmit={handleSearchSubmit} className="relative md:col-span-2">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
             <input
@@ -427,6 +446,22 @@ export default function LeadsPage() {
                   {opt.label}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div>
+            <select
+              aria-label="Filter by priority"
+              value={selectedPriority}
+              onChange={(e) => {
+                setSelectedPriority(e.target.value);
+              }}
+              className="w-full rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-slate-200 focus:border-emerald-500/80 focus:outline-none cursor-pointer"
+            >
+              <option value="" className="bg-slate-900">All Priorities</option>
+              <option value="1st" className="bg-slate-900">🔥 1st Priority</option>
+              <option value="2nd" className="bg-slate-900">⚡ 2nd Priority</option>
+              <option value="3rd" className="bg-slate-900">• 3rd Priority</option>
             </select>
           </div>
 
@@ -525,12 +560,25 @@ export default function LeadsPage() {
                       <ArrowUpDown className="h-3 w-3" />
                     </button>
                   </th>
+                  <th className="px-4 py-3.5">
+                    <div className="flex items-center gap-1 text-rose-400">
+                      <Flag className="h-3 w-3" />
+                      Priority
+                    </div>
+                  </th>
                   <th className="px-4 py-3.5">Status</th>
                   <th className="px-5 py-3.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {leads.map((lead) => {
+                {[...leads]
+                  .filter((l) => !selectedPriority || l.priority === selectedPriority)
+                  .sort((a, b) => {
+                    const rank = (p?: LeadPriority | null) =>
+                      p === '1st' ? 1 : p === '2nd' ? 2 : p === '3rd' ? 3 : 4;
+                    return rank(a.priority) - rank(b.priority);
+                  })
+                  .map((lead) => {
                   const social = lead.social_presence;
                   const services = lead.recommended_services || [];
                   const isSelected = selectedLeadIds.has(lead.id);
@@ -539,8 +587,12 @@ export default function LeadsPage() {
                     <tr
                       key={lead.id}
                       className={`hover:bg-slate-900/50 transition-colors group ${
-                        isSelected ? 'bg-emerald-950/15' : ''
-                      }`}
+                        lead.priority === '1st'
+                          ? 'border-l-2 border-l-rose-500 bg-rose-950/10'
+                          : lead.priority === '2nd'
+                          ? 'border-l-2 border-l-amber-500/70'
+                          : ''
+                      } ${isSelected ? 'bg-emerald-950/15' : ''}`}
                     >
                       <td className="w-10 px-3 py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
                         <input
@@ -748,6 +800,31 @@ export default function LeadsPage() {
 
                       <td className="px-4 py-3.5">
                         <ScoreIndicator score={lead.lead_score} size="sm" showLabel />
+                      </td>
+
+                      <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
+                        <select
+                          aria-label={`Set priority for ${lead.business_name}`}
+                          value={lead.priority || ''}
+                          onChange={(e) => {
+                            const val = e.target.value as LeadPriority | '';
+                            handleSetPriority(lead.id, val ? val : null);
+                          }}
+                          className={`rounded-md border px-2 py-1 text-[11px] font-medium focus:outline-none cursor-pointer transition-colors ${
+                            lead.priority === '1st'
+                              ? 'border-rose-700/70 bg-rose-950/60 text-rose-300'
+                              : lead.priority === '2nd'
+                              ? 'border-amber-700/60 bg-amber-950/50 text-amber-300'
+                              : lead.priority === '3rd'
+                              ? 'border-sky-700/60 bg-sky-950/50 text-sky-300'
+                              : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700'
+                          }`}
+                        >
+                          <option value="" className="bg-slate-900 text-slate-300">Normal</option>
+                          <option value="1st" className="bg-slate-900 text-rose-300">🔥 1st Priority</option>
+                          <option value="2nd" className="bg-slate-900 text-amber-300">⚡ 2nd Priority</option>
+                          <option value="3rd" className="bg-slate-900 text-sky-300">• 3rd Priority</option>
+                        </select>
                       </td>
 
                       <td className="px-4 py-3.5">

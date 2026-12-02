@@ -37,7 +37,7 @@ export default function LeadsPage() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const pageSize = 10;
+  const [pageSize, setPageSize] = useState<number>(10);
   const [totalPages, setTotalPages] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -384,7 +384,7 @@ export default function LeadsPage() {
 
       {/* Filter and Search Bar */}
       <Card className="p-4 bg-[#0c1322]">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
           <form onSubmit={handleSearchSubmit} className="relative md:col-span-2">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
             <input
@@ -427,6 +427,25 @@ export default function LeadsPage() {
                   {opt.label}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div>
+            <select
+              aria-label="Leads per page"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPage(1);
+              }}
+              className="w-full rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-slate-200 focus:border-emerald-500/80 focus:outline-none cursor-pointer"
+            >
+              <option value={10} className="bg-slate-900">Show: 10 per page</option>
+              <option value={25} className="bg-slate-900">Show: 25 per page</option>
+              <option value={50} className="bg-slate-900">Show: 50 per page</option>
+              <option value={100} className="bg-slate-900">Show: 100 per page</option>
+              <option value={500} className="bg-slate-900">Show: 500 per page</option>
+              <option value={5000} className="bg-slate-900">Show: All Leads</option>
             </select>
           </div>
         </div>

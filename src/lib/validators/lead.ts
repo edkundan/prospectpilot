@@ -38,7 +38,7 @@ export const updateLeadSchema = createLeadSchema.partial();
 
 export const leadQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(10),
+  pageSize: z.coerce.number().int().min(1).max(5000).default(10),
   search: z.string().optional(),
   campaign_id: z.string().optional(),
   lead_status: LeadStatusEnum.optional(),

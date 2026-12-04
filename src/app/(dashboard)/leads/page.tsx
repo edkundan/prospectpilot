@@ -26,6 +26,7 @@ import {
   MapPin,
   User,
   Pencil,
+  Calendar,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -51,6 +52,7 @@ export default function LeadsPage() {
   const [selectedCampaign, setSelectedCampaign] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<string>('');
   const [selectedPriority, setSelectedPriority] = useState<string>('');
+  const [selectedDate, setSelectedDate] = useState<string>('');
   const [sortBy, setSortBy] = useState<'created_at' | 'lead_score' | 'business_name'>('created_at');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
@@ -434,7 +436,7 @@ export default function LeadsPage() {
 
       {/* Filter and Search Bar */}
       <Card className="p-4 bg-[#0c1322]">
-        <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
           <form onSubmit={handleSearchSubmit} className="relative md:col-span-2">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
             <input
@@ -494,6 +496,17 @@ export default function LeadsPage() {
               <option value="2nd" className="bg-slate-900">⚡ 2nd Priority</option>
               <option value="3rd" className="bg-slate-900">• 3rd Priority</option>
             </select>
+          </div>
+
+          <div className="relative">
+            <input
+              type="date"
+              aria-label="Filter by generated date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              title="Filter leads generated on this date"
+              className="w-full rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-2 text-xs text-slate-200 focus:border-emerald-500/80 focus:outline-none cursor-pointer [color-scheme:dark]"
+            />
           </div>
 
           <div>
@@ -604,12 +617,32 @@ export default function LeadsPage() {
                     </div>
                   </th>
                   <th className="px-4 py-3.5">Status</th>
+                  <th className="px-4 py-3.5">
+                    <button
+                      onClick={() => {
+                        setSortBy('created_at');
+                        setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+                      }}
+                      className="flex items-center gap-1.5 hover:text-slate-200 cursor-pointer"
+                    >
+                      <Calendar className="h-3 w-3 text-slate-400" />
+                      Date
+                      <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </th>
                   <th className="px-5 py-3.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 {[...leads]
                   .filter((l) => !selectedPriority || l.priority === selectedPriority)
+                  .filter((l) => {
+                    if (!selectedDate) return true;
+                    if (!l.created_at) return false;
+                    const d = new Date(l.created_at);
+                    const localYmd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    return localYmd === selectedDate;
+                  })
                   .sort((a, b) => {
                     const rank = (p?: LeadPriority | null) =>
                       p === '1st' ? 1 : p === '2nd' ? 2 : p === '3rd' ? 3 : 4;
@@ -953,6 +986,28 @@ export default function LeadsPage() {
 
                       <td className="px-4 py-3.5">
                         <StatusBadge status={lead.lead_status} size="sm" />
+                      </td>
+
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        {lead.created_at ? (
+                          <div className="text-[11px] text-slate-300 font-mono">
+                            <div>
+                              {new Date(lead.created_at).toLocaleDateString('en-IN', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric',
+                              })}
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              {new Date(lead.created_at).toLocaleTimeString('en-IN', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-slate-500">—</span>
+                        )}
                       </td>
 
                       <td className="px-5 py-3.5 text-right">

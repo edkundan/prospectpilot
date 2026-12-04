@@ -206,6 +206,7 @@ export class DiscoveryService {
                 meta.googleRating != null ||
                 meta.googlePlaceUrl != null ||
                 meta.contactPageUrl != null ||
+                meta.ownerName != null ||
                 meta.instagramFollowers != null ||
                 (meta.socialLinks && Object.keys(meta.socialLinks as object).length > 0);
 
@@ -215,6 +216,7 @@ export class DiscoveryService {
                     googleReviewsCount: meta.googleReviewsCount ?? null,
                     googlePlaceUrl: meta.googlePlaceUrl ?? null,
                     contactPageUrl: meta.contactPageUrl ?? null,
+                    ownerName: meta.ownerName ?? null,
                     instagramFollowers: meta.instagramFollowers ?? null,
                     socialLinks: meta.socialLinks ?? {},
                   })}[/REAL_DATA]`

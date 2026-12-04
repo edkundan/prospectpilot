@@ -32,7 +32,7 @@ export async function POST(_req: NextRequest, { params }: RouteParams) {
 
     let updatedLead = lead;
     const hasSocials = crawlResult.socialLinks && Object.keys(crawlResult.socialLinks).length > 0;
-    if (crawlResult.primaryEmail || crawlResult.contactPageUrl || hasSocials) {
+    if (crawlResult.primaryEmail || crawlResult.contactPageUrl || crawlResult.ownerName || hasSocials) {
       try {
         const mergedNotes = mergeRealDataIntoNotes(lead.notes, {
           ...(crawlResult.primaryEmail
@@ -45,6 +45,13 @@ export async function POST(_req: NextRequest, { params }: RouteParams) {
             : lead.contact_page_url
             ? { contactPageUrl: lead.contact_page_url }
             : {}),
+          ...(crawlResult.ownerName
+            ? { ownerName: crawlResult.ownerName }
+            : lead.owner_name
+            ? { ownerName: lead.owner_name }
+            : {}),
+          ...(lead.priority ? { priority: lead.priority } : {}),
+          ...(lead.remark ? { remark: lead.remark } : {}),
           ...(lead.social_presence?.google
             ? {
                 googleRating: lead.social_presence.google.rating,

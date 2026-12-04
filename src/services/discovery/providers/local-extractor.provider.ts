@@ -301,6 +301,7 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
           chunk.map(async (place) => {
             let email: string | null = null;
             let contactPageUrl: string | null = null;
+            let ownerName: string | null = null;
             let socialLinks: {
               facebook?: string;
               instagram?: string;
@@ -320,6 +321,7 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
                 websiteReachable = crawl.success;
                 email = crawl.primaryEmail;
                 contactPageUrl = crawl.contactPageUrl || null;
+                ownerName = crawl.ownerName || null;
                 socialLinks = crawl.socialLinks || {};
               } catch {
                 websiteReachable = false;
@@ -330,6 +332,7 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
               place,
               email,
               contactPageUrl,
+              ownerName,
               socialLinks,
               websiteReachable,
             };
@@ -360,6 +363,9 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
                 item.socialLinks = { ...renderedSocials, ...item.socialLinks };
                 if (!item.contactPageUrl) {
                   item.contactPageUrl = EmailCrawlerService.findContactPageUrl(renderedHtml, item.place.website);
+                }
+                if (!item.ownerName) {
+                  item.ownerName = EmailCrawlerService.extractOwnerNameFromHtml(renderedHtml);
                 }
 
                 // If still no email and we have a contactPageUrl, scan the contact page in Chrome too
@@ -429,6 +435,7 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
             metadata: {
               websiteReachable: item.websiteReachable,
               contactPageUrl: item.contactPageUrl,
+              ownerName: item.ownerName,
               googleRating: item.place.rating,
               googleReviewsCount: item.place.reviewsCount,
               googlePlaceUrl: item.place.placeUrl,

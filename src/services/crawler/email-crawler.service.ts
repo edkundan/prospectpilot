@@ -23,6 +23,7 @@ export interface CrawledEmailResult {
     youtube?: string;
   };
   contactPageUrl?: string;
+  ownerName?: string | null;
   scannedPages: string[];
   isFallback: boolean;
   error?: string;
@@ -320,6 +321,120 @@ export class EmailCrawlerService {
   }
 
   /**
+   * Discovers About Us / Team / Story page links from homepage HTML.
+   */
+  static findAboutPageUrl(html: string, baseUrl: string): string | null {
+    try {
+      const parsedBase = new URL(baseUrl);
+      const hrefRegex = /href=["']([^"']+)["']/gi;
+      let match: RegExpExecArray | null;
+      const matches: string[] = [];
+
+      while ((match = hrefRegex.exec(html)) !== null) {
+        const pathOrUrl = match[1].trim();
+        if (/^(javascript:|mailto:|tel:|#)/i.test(pathOrUrl)) continue;
+        const lower = pathOrUrl.toLowerCase();
+        if (
+          lower.includes('about') ||
+          lower.includes('our-story') ||
+          lower.includes('our-team') ||
+          lower.includes('team') ||
+          lower.includes('leadership') ||
+          lower.includes('who-we-are')
+        ) {
+          try {
+            const resolved = new URL(pathOrUrl, parsedBase.origin);
+            if (resolved.hostname.replace(/^www\./, '') === parsedBase.hostname.replace(/^www\./, '')) {
+              matches.push(resolved.toString());
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      if (matches.length > 0) {
+        const preferred = matches.find((u) => u.toLowerCase().includes('about'));
+        return preferred || matches[0];
+      }
+    } catch {
+      // ignore
+    }
+
+    return null;
+  }
+
+  /**
+   * Extracts a likely Owner / Founder / President name from HTML (JSON-LD + About/Team text patterns).
+   */
+  static extractOwnerNameFromHtml(html: string): string | null {
+    const NON_PERSON_WORDS = new Set([
+      'about', 'us', 'contact', 'home', 'services', 'service', 'heating', 'cooling',
+      'roofing', 'plumbing', 'hvac', 'air', 'conditioning', 'repair', 'company',
+      'llc', 'inc', 'corp', 'team', 'family', 'owned', 'operated', 'business',
+      'customer', 'support', 'privacy', 'policy', 'terms', 'all', 'rights',
+      'reserved', 'learn', 'more', 'read', 'get', 'quote', 'free', 'estimate',
+      'schedule', 'today', 'now', 'call', 'our', 'story', 'meet', 'the', 'and',
+      'for', 'with', 'years', 'experience', 'quality', 'local', 'united', 'states',
+      'texas', 'california', 'florida', 'alaska', 'austin', 'dallas', 'houston',
+      'google', 'maps', 'facebook', 'instagram', 'linkedin', 'youtube', 'copyright',
+    ]);
+
+    const isValidPersonName = (candidate: string): string | null => {
+      const cleaned = candidate.replace(/\s+/g, ' ').trim();
+      const parts = cleaned.split(' ');
+      if (parts.length < 2 || parts.length > 3) return null;
+      for (const p of parts) {
+        if (!/^[A-Z][a-z]{1,16}$/.test(p)) return null;
+        if (NON_PERSON_WORDS.has(p.toLowerCase())) return null;
+      }
+      return cleaned;
+    };
+
+    // 1. Check JSON-LD founder / person schema
+    const ldFounderRegex = /"(?:founder|owner)"\s*:\s*(?:\{[^}]*"name"\s*:\s*"([^"]+)"|"([^"]+)")/gi;
+    let match: RegExpExecArray | null;
+    while ((match = ldFounderRegex.exec(html)) !== null) {
+      const rawName = match[1] || match[2] || '';
+      const valid = isValidPersonName(rawName);
+      if (valid) return valid;
+    }
+
+    // 2. Convert HTML to plain text for role pattern matching
+    const plainText = html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/\s+/g, ' ');
+
+    const patterns = [
+      // "Owner: John Smith" / "Founder - John Smith" / "President | John Smith"
+      /\b(?:Owner|Founder|Co-Founder|President|CEO|Managing Partner)\s*[:\-–|,]\s*([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16}(?:\s+[A-Z][a-z]{1,16})?)/g,
+      // "John Smith, Owner" / "John Smith - Founder"
+      /\b([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16})\s*[,|\-–]\s*(?:Owner|Founder|Co-Founder|President|CEO|Owner\s*&\s*Operator)\b/g,
+      // "founded by John Smith" / "owned by John Smith"
+      /\b(?:founded|owned|started|established)\s+by\s+([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16})\b/gi,
+      // "Meet John Smith, Owner"
+      /\bMeet\s+([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16})\s*,\s*(?:our\s+)?(?:Owner|Founder|President)/gi,
+    ];
+
+    for (const regex of patterns) {
+      while ((match = regex.exec(plainText)) !== null) {
+        const candidate = match[1];
+        if (candidate) {
+          const valid = isValidPersonName(candidate);
+          if (valid) return valid;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
    * Selects the highest quality primary email from discovered candidates.
    */
   static pickBestEmail(
@@ -417,6 +532,8 @@ export class EmailCrawlerService {
     let socialLinks: CrawledEmailResult['socialLinks'] = {};
     let emailSource: CrawledEmailResult['emailSource'] = null;
     let contactPageUrl: string | undefined = undefined;
+    let aboutPageUrl: string | undefined = undefined;
+    let ownerName: string | null = null;
 
     const fetchPage = async (pageUrl: string): Promise<string | null> => {
       try {
@@ -466,10 +583,17 @@ export class EmailCrawlerService {
       if (foundContact) {
         contactPageUrl = foundContact;
       }
+
+      const foundAbout = this.findAboutPageUrl(primaryHtml, urlObj.origin);
+      if (foundAbout) {
+        aboutPageUrl = foundAbout;
+      }
+
+      ownerName = this.extractOwnerNameFromHtml(primaryHtml);
     }
 
     // Also check root origin if normalizedUrl had a sub-path and we still need emails/socials/contact
-    if (normalizedUrl !== urlObj.origin && (allMailtoEmails.size === 0 || !contactPageUrl)) {
+    if (normalizedUrl !== urlObj.origin && (allMailtoEmails.size === 0 || !contactPageUrl || !ownerName)) {
       const rootHtml = await fetchPage(urlObj.origin);
       if (rootHtml) {
         const { mailtoEmails, textEmails } = this.extractEmailsFromHtml(rootHtml);
@@ -485,6 +609,13 @@ export class EmailCrawlerService {
         if (!contactPageUrl) {
           const foundContact = this.findContactPageUrl(rootHtml, urlObj.origin);
           if (foundContact) contactPageUrl = foundContact;
+        }
+        if (!aboutPageUrl) {
+          const foundAbout = this.findAboutPageUrl(rootHtml, urlObj.origin);
+          if (foundAbout) aboutPageUrl = foundAbout;
+        }
+        if (!ownerName) {
+          ownerName = this.extractOwnerNameFromHtml(rootHtml);
         }
       }
     }
@@ -518,10 +649,41 @@ export class EmailCrawlerService {
           const contactSocials = this.extractSocialLinks(contactHtml, urlObj.origin);
           socialLinks = { ...contactSocials, ...socialLinks };
 
+          if (!ownerName) {
+            ownerName = this.extractOwnerNameFromHtml(contactHtml);
+          }
+
           if (mailtoEmails.length > 0) {
             emailSource = 'contact_page';
             break;
           }
+        }
+      }
+    }
+
+    // 2b. Scan About Us / Team page for Owner / Founder Name (and any extra emails/socials)
+    if (!ownerName && scannedPages.length > 0) {
+      const candidateAboutUrls = aboutPageUrl
+        ? [aboutPageUrl, `${urlObj.origin}/about-us`, `${urlObj.origin}/about`]
+        : [`${urlObj.origin}/about-us`, `${urlObj.origin}/about`, `${urlObj.origin}/our-story`];
+
+      for (const aboutUrl of Array.from(new Set(candidateAboutUrls))) {
+        if (scannedPages.includes(aboutUrl)) continue;
+        const aboutHtml = await fetchPage(aboutUrl);
+        if (aboutHtml) {
+          const foundName = this.extractOwnerNameFromHtml(aboutHtml);
+          if (foundName) ownerName = foundName;
+
+          const { mailtoEmails, textEmails } = this.extractEmailsFromHtml(aboutHtml);
+          mailtoEmails.forEach((e) => {
+            allMailtoEmails.add(e);
+            allDiscoveredEmails.add(e);
+          });
+          textEmails.forEach((e) => allDiscoveredEmails.add(e));
+          const aboutSocials = this.extractSocialLinks(aboutHtml, urlObj.origin);
+          socialLinks = { ...aboutSocials, ...socialLinks };
+
+          if (ownerName) break;
         }
       }
     }
@@ -576,6 +738,7 @@ export class EmailCrawlerService {
       emailSource,
       socialLinks,
       contactPageUrl,
+      ownerName,
       scannedPages,
       isFallback: false,
     };

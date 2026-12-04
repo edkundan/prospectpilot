@@ -96,7 +96,9 @@ export default function LeadDetailPage() {
       ]);
 
       if (!leadRes.ok || !leadRes.data) {
-        throw new Error(leadRes.error || 'Failed to fetch lead');
+        setLead(null);
+        setError(leadRes.error || 'Lead not found');
+        return;
       }
 
       const data: Lead = leadRes.data;

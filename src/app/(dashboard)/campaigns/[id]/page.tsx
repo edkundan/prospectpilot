@@ -105,7 +105,9 @@ export default function CampaignDetailPage() {
       ]);
 
       if (!campRes.ok || !campRes.data) {
-        throw new Error(campRes.error || 'Failed to fetch campaign');
+        setCampaign(null);
+        setError(campRes.error || 'Campaign not found');
+        return;
       }
       setCampaign(campRes.data);
 

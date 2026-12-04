@@ -306,7 +306,14 @@ export class LeadService {
         website_status: input.website_status || 'unknown',
         lead_score: input.lead_score ?? 0,
         lead_status: input.lead_status || 'New',
-        notes: input.notes || null,
+        notes:
+          input.owner_name !== undefined || input.remark !== undefined || input.priority !== undefined
+            ? mergeRealDataIntoNotes(input.notes || null, {
+                ...(input.owner_name !== undefined ? { ownerName: input.owner_name } : {}),
+                ...(input.remark !== undefined ? { remark: input.remark } : {}),
+                ...(input.priority !== undefined ? { priority: input.priority } : {}),
+              })
+            : input.notes || null,
       };
 
       if (userId && !userId.startsWith('00000000')) {
@@ -430,9 +437,15 @@ export class LeadService {
         updatePayload.normalized_domain = normalized;
       }
 
-      // Persist priority inside notes [REAL_DATA] so it works without extra DB column migration
-      if (input.priority !== undefined) {
+      // Persist priority, owner_name, and remark inside notes [REAL_DATA] so they work without extra DB column migrations
+      if (
+        input.priority !== undefined ||
+        input.owner_name !== undefined ||
+        input.remark !== undefined
+      ) {
         delete updatePayload.priority;
+        delete updatePayload.owner_name;
+        delete updatePayload.remark;
         const { data: existingRow } = await supabase
           .from('leads')
           .select('notes')
@@ -443,7 +456,9 @@ export class LeadService {
             ? (updatePayload.notes as string | null)
             : (existingRow?.notes as string | null) ?? null;
         updatePayload.notes = mergeRealDataIntoNotes(baseNotes, {
-          priority: input.priority,
+          ...(input.priority !== undefined ? { priority: input.priority } : {}),
+          ...(input.owner_name !== undefined ? { ownerName: input.owner_name } : {}),
+          ...(input.remark !== undefined ? { remark: input.remark } : {}),
         });
       }
 

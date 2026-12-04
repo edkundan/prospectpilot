@@ -150,6 +150,8 @@ export function generateRecommendedServices(lead: {
 export interface RealLeadMetadata {
   email?: string | null;
   priority?: LeadPriority | null;
+  ownerName?: string | null;
+  remark?: string | null;
   googleRating?: number | null;
   googleReviewsCount?: number | null;
   googlePlaceUrl?: string | null;
@@ -165,7 +167,7 @@ export interface RealLeadMetadata {
 }
 
 /**
- * Merges real metadata (email, priority, contactPageUrl, socialLinks, rating) into lead notes
+ * Merges real metadata (email, priority, ownerName, remark, contactPageUrl, socialLinks, rating) into lead notes
  * so it persists reliably in Supabase even if optional columns are not yet migrated.
  */
 export function mergeRealDataIntoNotes(
@@ -189,6 +191,8 @@ export function mergeRealDataIntoNotes(
     ...current,
     ...(patch.email !== undefined ? { email: patch.email } : {}),
     ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+    ...(patch.ownerName !== undefined ? { ownerName: patch.ownerName } : {}),
+    ...(patch.remark !== undefined ? { remark: patch.remark } : {}),
     ...(patch.googleRating !== undefined ? { googleRating: patch.googleRating } : {}),
     ...(patch.googleReviewsCount !== undefined ? { googleReviewsCount: patch.googleReviewsCount } : {}),
     ...(patch.googlePlaceUrl !== undefined ? { googlePlaceUrl: patch.googlePlaceUrl } : {}),
@@ -204,16 +208,73 @@ export function mergeRealDataIntoNotes(
   return cleanNotes ? `${cleanNotes}\n${tag}` : tag;
 }
 
+function generateDefaultRemark(lead: Lead, socialPresence: SocialPresence | null, email: string | null): string {
+  const issues: string[] = [];
+
+  if (!lead.website) {
+    issues.push('No website (needs high-converting landing page)');
+  } else if (lead.website_status === 'down') {
+    issues.push('Website unreachable/slow (needs redesign & speed fix)');
+  } else if (lead.website.startsWith('http://')) {
+    issues.push('No SSL/HTTPS (needs security & trust fix)');
+  }
+
+  if (!email) {
+    issues.push('No direct email visible (needs 24/7 lead capture & booking)');
+  }
+
+  const missingSocials: string[] = [];
+  if (!socialPresence?.instagram) missingSocials.push('IG');
+  if (!socialPresence?.facebook) missingSocials.push('FB');
+  if (missingSocials.length > 0) {
+    issues.push(`Missing ${missingSocials.join('/')} presence`);
+  } else if (socialPresence?.instagram && (socialPresence.instagram.followers ?? 0) < 300) {
+    issues.push('Low Instagram followers (needs Meta Ads & Reels)');
+  }
+
+  if (socialPresence?.google && socialPresence.google.reviewsCount > 0 && socialPresence.google.reviewsCount < 50) {
+    issues.push('Low Google reviews (needs review automation)');
+  }
+
+  if (issues.length === 0) {
+    issues.push('Needs online booking, mobile tap-to-call & Local SEO boost');
+  }
+
+  return issues.slice(0, 3).join(' • ');
+}
+
 function parseRealSocialData(notes?: string | null): {
   cleanNotes: string | null;
   socialPresence: SocialPresence | null;
   contactPageUrl: string | null;
   extractedEmail: string | null;
   extractedPriority: LeadPriority | null;
+  extractedOwnerName: string | null;
+  extractedRemark: string | null;
 } {
-  if (!notes) return { cleanNotes: null, socialPresence: null, contactPageUrl: null, extractedEmail: null, extractedPriority: null };
+  if (!notes) {
+    return {
+      cleanNotes: null,
+      socialPresence: null,
+      contactPageUrl: null,
+      extractedEmail: null,
+      extractedPriority: null,
+      extractedOwnerName: null,
+      extractedRemark: null,
+    };
+  }
   const match = notes.match(/\[REAL_DATA\]([\s\S]*?)\[\/REAL_DATA\]/);
-  if (!match) return { cleanNotes: notes, socialPresence: null, contactPageUrl: null, extractedEmail: null, extractedPriority: null };
+  if (!match) {
+    return {
+      cleanNotes: notes,
+      socialPresence: null,
+      contactPageUrl: null,
+      extractedEmail: null,
+      extractedPriority: null,
+      extractedOwnerName: null,
+      extractedRemark: null,
+    };
+  }
 
   const cleanNotes = notes.replace(/\[REAL_DATA\][\s\S]*?\[\/REAL_DATA\]\s*/g, '').trim() || null;
 
@@ -256,9 +317,19 @@ function parseRealSocialData(notes?: string | null): {
       contactPageUrl: parsed.contactPageUrl || null,
       extractedEmail: parsed.email || null,
       extractedPriority: parsed.priority || null,
+      extractedOwnerName: parsed.ownerName || null,
+      extractedRemark: parsed.remark || null,
     };
   } catch {
-    return { cleanNotes, socialPresence: null, contactPageUrl: null, extractedEmail: null, extractedPriority: null };
+    return {
+      cleanNotes,
+      socialPresence: null,
+      contactPageUrl: null,
+      extractedEmail: null,
+      extractedPriority: null,
+      extractedOwnerName: null,
+      extractedRemark: null,
+    };
   }
 }
 
@@ -267,7 +338,15 @@ function parseRealSocialData(notes?: string | null): {
  */
 export function enrichLead(lead: Lead): Lead {
   const normalizedDomain = lead.normalized_domain || (lead.website ? normalizeDomain(lead.website) : null);
-  const { cleanNotes, socialPresence: parsedRealSocial, contactPageUrl, extractedEmail, extractedPriority } = parseRealSocialData(lead.notes);
+  const {
+    cleanNotes,
+    socialPresence: parsedRealSocial,
+    contactPageUrl,
+    extractedEmail,
+    extractedPriority,
+    extractedOwnerName,
+    extractedRemark,
+  } = parseRealSocialData(lead.notes);
   const isRealScrapedLead = lead.source === 'local_system' || lead.source === 'google_places';
 
   // Only preserve real email for scraped leads; never invent fake email addresses for real businesses
@@ -309,12 +388,18 @@ export function enrichLead(lead: Lead): Lead {
     social_presence: socialPresence,
   });
 
+  const resolvedEmail = email || null;
+  const resolvedRemark =
+    lead.remark ?? extractedRemark ?? generateDefaultRemark(lead, socialPresence, resolvedEmail);
+
   return {
     ...lead,
     notes: cleanNotes,
     normalized_domain: normalizedDomain,
-    email: email || null,
+    email: resolvedEmail,
     priority: lead.priority ?? extractedPriority ?? null,
+    owner_name: lead.owner_name ?? extractedOwnerName ?? null,
+    remark: resolvedRemark,
     contact_page_url: lead.contact_page_url || contactPageUrl || null,
     social_presence: socialPresence,
     recommended_services: lead.recommended_services && lead.recommended_services.length > 0 ? lead.recommended_services : names,

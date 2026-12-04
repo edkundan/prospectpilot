@@ -85,6 +85,8 @@ export interface Lead {
   lead_score: number;
   lead_status: LeadStatus;
   priority?: LeadPriority | null;
+  owner_name?: string | null;
+  remark?: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;

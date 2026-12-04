@@ -33,6 +33,8 @@ export const createLeadSchema = z.object({
   lead_score: z.coerce.number().int().min(0).max(100).default(0),
   lead_status: LeadStatusEnum.default('New'),
   priority: LeadPriorityEnum.optional().nullable(),
+  owner_name: z.string().max(150).optional().nullable(),
+  remark: z.string().max(1000).optional().nullable(),
   notes: z.string().optional().nullable(),
 });
 

@@ -23,6 +23,9 @@ import {
   Trash2,
   CheckCircle2,
   Flag,
+  MapPin,
+  User,
+  Pencil,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -61,6 +64,34 @@ export default function LeadsPage() {
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isSyncingSheets, setIsSyncingSheets] = useState(false);
   const [successFeedback, setSuccessFeedback] = useState<string | null>(null);
+  const [editingField, setEditingField] = useState<{
+    id: string;
+    field: 'owner_name' | 'remark';
+    value: string;
+  } | null>(null);
+
+  const handleSaveInlineField = async () => {
+    if (!editingField) return;
+    const { id, field, value } = editingField;
+    const trimmed = value.trim();
+    setEditingField(null);
+
+    setLeads((prev) =>
+      prev.map((l) => (l.id === id ? { ...l, [field]: trimmed || null } : l))
+    );
+
+    try {
+      const res = await safeFetchJson(`/api/leads/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [field]: trimmed || null }),
+      });
+      if (!res.ok) throw new Error(res.error || 'Failed to save');
+    } catch (err) {
+      console.error('Inline update failed:', err);
+      await fetchLeads();
+    }
+  };
 
   const handleSetPriority = async (leadId: string, priority: LeadPriority | null) => {
     setLeads((prev) =>
@@ -549,6 +580,12 @@ export default function LeadsPage() {
                     </div>
                   </th>
                   <th className="px-4 py-3.5">
+                    <div className="flex items-center gap-1 text-amber-300">
+                      <AlertCircle className="h-3 w-3 text-amber-400" />
+                      Remark (Issues to Fix)
+                    </div>
+                  </th>
+                  <th className="px-4 py-3.5">
                     <button
                       onClick={() => {
                         setSortBy('lead_score');
@@ -603,19 +640,19 @@ export default function LeadsPage() {
                           className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500/20 cursor-pointer accent-emerald-500"
                         />
                       </td>
-                      <td className="px-5 py-3.5 max-w-[220px]">
+                      <td className="px-5 py-3.5 max-w-[250px] space-y-1">
                         <div className="font-semibold text-slate-100 group-hover:text-emerald-400 transition-colors truncate">
                           <Link href={`/leads/${lead.id}`} title={lead.business_name}>
                             {lead.business_name}
                           </Link>
                         </div>
-                        <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 mt-0.5">
+                        <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5">
                           {lead.website ? (
                             <a
                               href={lead.website.startsWith('http') ? lead.website : `https://${lead.website}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="hover:underline flex items-center gap-1 text-slate-400 hover:text-slate-200 truncate max-w-[190px]"
+                              className="hover:underline flex items-center gap-1 text-slate-400 hover:text-slate-200 truncate max-w-[210px]"
                             >
                               {lead.normalized_domain || lead.website}
                               <ExternalLink className="h-2.5 w-2.5 shrink-0" />
@@ -624,8 +661,53 @@ export default function LeadsPage() {
                             <span className="text-slate-600">No domain provided</span>
                           )}
                         </div>
-                        <div className="text-[10px] text-slate-500 mt-0.5">
-                          {lead.category} • {lead.city ? `${lead.city}, ` : ''}{lead.state || lead.country}
+                        {/* Owner Name (inline editable) */}
+                        <div className="text-[11px] flex items-center gap-1 text-slate-300" onClick={(e) => e.stopPropagation()}>
+                          <User className="h-3 w-3 text-slate-500 shrink-0" />
+                          {editingField?.id === lead.id && editingField.field === 'owner_name' ? (
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingField.value}
+                              onChange={(e) => setEditingField({ ...editingField, value: e.target.value })}
+                              onBlur={handleSaveInlineField}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveInlineField();
+                                if (e.key === 'Escape') setEditingField(null);
+                              }}
+                              placeholder="Enter owner name..."
+                              className="w-36 rounded border border-emerald-500/70 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-100 focus:outline-none"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingField({
+                                  id: lead.id,
+                                  field: 'owner_name',
+                                  value: lead.owner_name || '',
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-left hover:text-emerald-300 transition-colors group/owner"
+                              title="Click to add or edit Owner Name"
+                            >
+                              <span className={lead.owner_name ? 'text-slate-200 font-medium' : 'text-slate-500 italic'}>
+                                {lead.owner_name ? `Owner: ${lead.owner_name}` : '+ Add Owner'}
+                              </span>
+                              <Pencil className="h-2.5 w-2.5 opacity-0 group-hover/owner:opacity-100 text-slate-400" />
+                            </button>
+                          )}
+                        </div>
+                        {/* Proper Address */}
+                        <div
+                          className="text-[10px] text-slate-400 flex items-start gap-1 leading-snug"
+                          title={lead.address || `${lead.city || ''}, ${lead.state || ''} ${lead.country}`}
+                        >
+                          <MapPin className="h-3 w-3 text-slate-500 shrink-0 mt-0.5" />
+                          <span className="line-clamp-2">
+                            {lead.address ||
+                              [lead.city, lead.state, lead.country].filter(Boolean).join(', ')}
+                          </span>
                         </div>
                       </td>
 
@@ -796,6 +878,48 @@ export default function LeadsPage() {
                             </span>
                           )}
                         </div>
+                      </td>
+
+                      {/* Remark (Issues to Fix - inline editable) */}
+                      <td className="px-4 py-3.5 max-w-[230px]" onClick={(e) => e.stopPropagation()}>
+                        {editingField?.id === lead.id && editingField.field === 'remark' ? (
+                          <textarea
+                            autoFocus
+                            rows={2}
+                            value={editingField.value}
+                            onChange={(e) => setEditingField({ ...editingField, value: e.target.value })}
+                            onBlur={handleSaveInlineField}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                handleSaveInlineField();
+                              }
+                              if (e.key === 'Escape') setEditingField(null);
+                            }}
+                            placeholder="Write client issues to fix..."
+                            className="w-full rounded border border-amber-500/70 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 focus:outline-none resize-none"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingField({
+                                id: lead.id,
+                                field: 'remark',
+                                value: lead.remark || '',
+                              })
+                            }
+                            className="w-full text-left group/remark rounded p-1 -m-1 hover:bg-slate-900/80 transition-colors"
+                            title="Click to edit Remark (client issues to fix)"
+                          >
+                            <div className="flex items-start justify-between gap-1.5">
+                              <span className="text-[11px] text-amber-200/90 leading-snug line-clamp-2">
+                                {lead.remark || 'Add remark...'}
+                              </span>
+                              <Pencil className="h-3 w-3 shrink-0 opacity-0 group-hover/remark:opacity-100 text-amber-400 mt-0.5" />
+                            </div>
+                          </button>
+                        )}
                       </td>
 
                       <td className="px-4 py-3.5">

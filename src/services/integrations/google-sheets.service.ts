@@ -3,10 +3,12 @@ import { Lead } from '@/types';
 const SHEET_HEADERS = [
   'Date',
   'Business Name',
+  'Owner Name',
   'Website',
   'Email',
   'Contact Page',
   'Phone',
+  'Proper Address',
   'City',
   'State',
   'Category',
@@ -20,6 +22,7 @@ const SHEET_HEADERS = [
   'Lead Score',
   'Status',
   'Priority',
+  'Remark (Issues to Fix)',
   'Services to Pitch',
 ];
 
@@ -45,10 +48,12 @@ export class GoogleSheetsService {
     return [
       dateStr,
       lead.business_name || '',
+      lead.owner_name || '',
       lead.website || '',
       lead.email || '',
       lead.contact_page_url || '',
       lead.phone || '',
+      lead.address || [lead.city, lead.state, lead.country].filter(Boolean).join(', '),
       lead.city || '',
       lead.state || '',
       lead.category || '',
@@ -62,6 +67,7 @@ export class GoogleSheetsService {
       lead.lead_score ?? 0,
       lead.lead_status || 'New',
       lead.priority ? `${lead.priority} Priority` : 'Normal',
+      lead.remark || '',
       services,
     ];
   }

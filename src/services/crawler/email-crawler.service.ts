@@ -273,6 +273,11 @@ export class EmailCrawlerService {
     return socialLinks;
   }
 
+  static isPageAssetUrl(url: string): boolean {
+    return /\.(css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|pdf|xml|json)(\?|$)/i.test(url) ||
+      /\/(?:wp-content|wp-includes|assets|static)\//i.test(url);
+  }
+
   /**
    * Discovers potential contact or about page links from homepage HTML.
    */
@@ -288,6 +293,7 @@ export class EmailCrawlerService {
       while ((match = hrefRegex.exec(html)) !== null) {
         const pathOrUrl = match[1].trim();
         if (/^(javascript:|mailto:|tel:|#)/i.test(pathOrUrl)) continue;
+        if (this.isPageAssetUrl(pathOrUrl)) continue;
 
         const lower = pathOrUrl.toLowerCase();
         if (lower.includes('contact') || lower.includes('get-in-touch') || lower.includes('schedule')) {
@@ -311,8 +317,14 @@ export class EmailCrawlerService {
         }
       }
 
-      if (contactMatches.length > 0) return contactMatches[0];
-      if (aboutMatches.length > 0) return aboutMatches[0];
+      if (contactMatches.length > 0) {
+        contactMatches.sort((a, b) => a.length - b.length);
+        return contactMatches[0];
+      }
+      if (aboutMatches.length > 0) {
+        aboutMatches.sort((a, b) => a.length - b.length);
+        return aboutMatches[0];
+      }
     } catch {
       // ignore
     }
@@ -333,11 +345,13 @@ export class EmailCrawlerService {
       while ((match = hrefRegex.exec(html)) !== null) {
         const pathOrUrl = match[1].trim();
         if (/^(javascript:|mailto:|tel:|#)/i.test(pathOrUrl)) continue;
+        if (this.isPageAssetUrl(pathOrUrl)) continue;
         const lower = pathOrUrl.toLowerCase();
         if (
           lower.includes('about') ||
           lower.includes('our-story') ||
           lower.includes('our-team') ||
+          lower.includes('meet-the-team') ||
           lower.includes('team') ||
           lower.includes('leadership') ||
           lower.includes('who-we-are')
@@ -354,8 +368,10 @@ export class EmailCrawlerService {
       }
 
       if (matches.length > 0) {
-        const preferred = matches.find((u) => u.toLowerCase().includes('about'));
-        return preferred || matches[0];
+        // Prefer shorter clean paths like /about-us/ or /about/ over /about-us/service-area/
+        const unique = Array.from(new Set(matches)).sort((a, b) => a.length - b.length);
+        const preferred = unique.find((u) => /\/(about|about-us|about-our-company|our-story|our-team|meet-the-team)\/?$/i.test(u));
+        return preferred || unique[0];
       }
     } catch {
       // ignore
@@ -378,6 +394,8 @@ export class EmailCrawlerService {
       'for', 'with', 'years', 'experience', 'quality', 'local', 'united', 'states',
       'texas', 'california', 'florida', 'alaska', 'austin', 'dallas', 'houston',
       'google', 'maps', 'facebook', 'instagram', 'linkedin', 'youtube', 'copyright',
+      'leadership', 'manager', 'president', 'founder', 'owner', 'owners', 'ceo',
+      'mechanical', 'electric', 'comfort', 'efficient', 'trusted', 'precision',
     ]);
 
     const isValidPersonName = (candidate: string): string | null => {
@@ -411,14 +429,14 @@ export class EmailCrawlerService {
       .replace(/\s+/g, ' ');
 
     const patterns = [
-      // "Owner: John Smith" / "Founder - John Smith" / "President | John Smith"
-      /\b(?:Owner|Founder|Co-Founder|President|CEO|Managing Partner)\s*[:\-–|,]\s*([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16}(?:\s+[A-Z][a-z]{1,16})?)/g,
-      // "John Smith, Owner" / "John Smith - Founder"
-      /\b([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16})\s*[,|\-–]\s*(?:Owner|Founder|Co-Founder|President|CEO|Owner\s*&\s*Operator)\b/g,
+      // "Owners George Drazic" / "Owner: John Smith" / "President - John Smith" / "CEO Molly Drazic"
+      /\b(?:Owners?|Founders?|Co-Founders?|President|CEO|Managing\s+Partner|General\s+Manager)\s*(?:[:\-–|,]\s*|\s+)([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16}(?:\s+[A-Z][a-z]{1,16})?)/gi,
+      // "John Smith, Owner" / "John Smith PRESIDENT" / "John Smith - Founder"
+      /\b([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16})\s*(?:[,|\-–]\s*|\s+)(?:Owners?|Founders?|Co-Founders?|President|CEO|Owner\s*&\s*Operator)\b/gi,
       // "founded by John Smith" / "owned by John Smith"
-      /\b(?:founded|owned|started|established)\s+by\s+([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16})\b/gi,
-      // "Meet John Smith, Owner"
-      /\bMeet\s+([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16})\s*,\s*(?:our\s+)?(?:Owner|Founder|President)/gi,
+      /\b(?:founded|owned|started|established|led)\s+by\s+([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16})\b/gi,
+      // "Hi, I'm John Smith" / "My name is John Smith" / "Meet John Smith"
+      /\b(?:I'm|I am|my name is|Meet)\s+([A-Z][a-z]{1,15}\s+[A-Z][a-z]{1,16})(?:\s*,|\s+and|\s+is|\s+has|\s+started)/gi,
     ];
 
     for (const regex of patterns) {

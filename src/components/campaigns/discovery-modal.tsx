@@ -90,6 +90,7 @@ export function DiscoveryModal({
 
       let finalJob = res.data;
       const pollStart = Date.now();
+      let consecutiveErrors = 0;
       while (
         (finalJob.status === 'in_progress' || finalJob.status === 'pending') &&
         Date.now() - pollStart < 180000
@@ -99,7 +100,13 @@ export function DiscoveryModal({
           `/api/discovery/status/${finalJob.id}`
         );
         if (statusRes.ok && statusRes.data) {
+          consecutiveErrors = 0;
           finalJob = statusRes.data;
+        } else {
+          consecutiveErrors++;
+          if (consecutiveErrors >= 5) {
+            throw new Error(statusRes.error || 'Lost connection to discovery job status.');
+          }
         }
       }
 

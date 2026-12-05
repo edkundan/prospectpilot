@@ -25,8 +25,13 @@ providersRegistry.set(localSystemProvider.id, localSystemProvider);
 providersRegistry.set(googleProvider.id, googleProvider);
 providersRegistry.set(sandboxProvider.id, sandboxProvider);
 
-// In-memory job status cache
-const jobStatuses = new Map<string, DiscoveryJobStatus>();
+// Shared across Next.js route module instances in the same Node process
+const globalForJobs = globalThis as typeof globalThis & {
+  __prospectPilotJobStatuses?: Map<string, DiscoveryJobStatus>;
+};
+const jobStatuses =
+  globalForJobs.__prospectPilotJobStatuses ??
+  (globalForJobs.__prospectPilotJobStatuses = new Map<string, DiscoveryJobStatus>());
 
 export class DiscoveryService {
   /**

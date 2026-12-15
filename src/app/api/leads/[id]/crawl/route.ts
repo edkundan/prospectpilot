@@ -32,59 +32,60 @@ export async function POST(_req: NextRequest, { params }: RouteParams) {
 
     let updatedLead = lead;
     const hasSocials = crawlResult.socialLinks && Object.keys(crawlResult.socialLinks).length > 0;
-    if (crawlResult.primaryEmail || crawlResult.contactPageUrl || crawlResult.ownerName || hasSocials) {
-      try {
-        const mergedNotes = mergeRealDataIntoNotes(lead.notes, {
-          ...(crawlResult.primaryEmail
-            ? { email: crawlResult.primaryEmail }
-            : lead.email
-            ? { email: lead.email }
-            : {}),
-          ...(crawlResult.contactPageUrl
-            ? { contactPageUrl: crawlResult.contactPageUrl }
-            : lead.contact_page_url
-            ? { contactPageUrl: lead.contact_page_url }
-            : {}),
-          ...(crawlResult.ownerName
-            ? { ownerName: crawlResult.ownerName }
-            : lead.owner_name
-            ? { ownerName: lead.owner_name }
-            : {}),
-          ...(lead.priority ? { priority: lead.priority } : {}),
-          ...(lead.remark ? { remark: lead.remark } : {}),
-          ...(lead.social_presence?.google
-            ? {
-                googleRating: lead.social_presence.google.rating,
-                googleReviewsCount: lead.social_presence.google.reviewsCount,
-                googlePlaceUrl: lead.social_presence.google.placeUrl,
-              }
-            : {}),
-          ...(lead.social_presence?.instagram?.followers
-            ? {
-                instagramFollowers: lead.social_presence.instagram.followers,
-              }
-            : {}),
-          socialLinks: {
-            ...(lead.social_presence?.facebook?.url
-              ? { facebook: lead.social_presence.facebook.url }
-              : {}),
-            ...(lead.social_presence?.instagram?.url
-              ? { instagram: lead.social_presence.instagram.url }
-              : {}),
-            ...(lead.social_presence?.linkedin?.url
-              ? { linkedin: lead.social_presence.linkedin.url }
-              : {}),
-            ...crawlResult.socialLinks,
-          },
-        });
+    const newWebsiteStatus = crawlResult.success ? 'live' : 'down';
 
-        updatedLead = await LeadService.updateLead(id, userId, {
-          ...(crawlResult.primaryEmail ? { email: crawlResult.primaryEmail } : {}),
-          notes: mergedNotes,
-        });
-      } catch (updErr) {
-        console.warn('Could not persist updated crawl data to lead:', updErr);
-      }
+    try {
+      const mergedNotes = mergeRealDataIntoNotes(lead.notes, {
+        ...(crawlResult.primaryEmail
+          ? { email: crawlResult.primaryEmail }
+          : lead.email
+          ? { email: lead.email }
+          : {}),
+        ...(crawlResult.contactPageUrl
+          ? { contactPageUrl: crawlResult.contactPageUrl }
+          : lead.contact_page_url
+          ? { contactPageUrl: lead.contact_page_url }
+          : {}),
+        ...(crawlResult.ownerName
+          ? { ownerName: crawlResult.ownerName }
+          : lead.owner_name
+          ? { ownerName: lead.owner_name }
+          : {}),
+        ...(lead.priority ? { priority: lead.priority } : {}),
+        ...(lead.remark ? { remark: lead.remark } : {}),
+        ...(lead.social_presence?.google
+          ? {
+              googleRating: lead.social_presence.google.rating,
+              googleReviewsCount: lead.social_presence.google.reviewsCount,
+              googlePlaceUrl: lead.social_presence.google.placeUrl,
+            }
+          : {}),
+        ...(lead.social_presence?.instagram?.followers
+          ? {
+              instagramFollowers: lead.social_presence.instagram.followers,
+            }
+          : {}),
+        socialLinks: {
+          ...(lead.social_presence?.facebook?.url
+            ? { facebook: lead.social_presence.facebook.url }
+            : {}),
+          ...(lead.social_presence?.instagram?.url
+            ? { instagram: lead.social_presence.instagram.url }
+            : {}),
+          ...(lead.social_presence?.linkedin?.url
+            ? { linkedin: lead.social_presence.linkedin.url }
+            : {}),
+          ...(hasSocials ? crawlResult.socialLinks : {}),
+        },
+      });
+
+      updatedLead = await LeadService.updateLead(id, userId, {
+        ...(crawlResult.primaryEmail ? { email: crawlResult.primaryEmail } : {}),
+        website_status: newWebsiteStatus,
+        notes: mergedNotes,
+      });
+    } catch (updErr) {
+      console.warn('Could not persist updated crawl data to lead:', updErr);
     }
 
     return NextResponse.json({

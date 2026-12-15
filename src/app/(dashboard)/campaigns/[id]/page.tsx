@@ -401,17 +401,28 @@ export default function CampaignDetailPage() {
                           <Link href={`/leads/${lead.id}`} className="hover:text-emerald-400 transition-colors truncate block font-semibold" title={lead.business_name}>
                             {lead.business_name}
                           </Link>
-                          <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1 mt-0.5">
+                          <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-1 mt-0.5">
                             {lead.website ? (
-                              <a
-                                href={lead.website.startsWith('http') ? lead.website : `https://${lead.website}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="hover:underline flex items-center gap-1 text-slate-400 hover:text-slate-200 truncate max-w-[170px]"
-                              >
-                                {lead.normalized_domain || lead.website}
-                                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                              </a>
+                              <>
+                                <a
+                                  href={lead.website.startsWith('http') ? lead.website : `https://${lead.website}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className={`hover:underline flex items-center gap-1 truncate max-w-[170px] ${
+                                    lead.website_status === 'down' || lead.website_status === 'invalid'
+                                      ? 'text-rose-400 hover:text-rose-300'
+                                      : 'text-slate-400 hover:text-slate-200'
+                                  }`}
+                                >
+                                  {lead.normalized_domain || lead.website}
+                                  <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                                </a>
+                                {(lead.website_status === 'down' || lead.website_status === 'invalid') && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-950/70 text-rose-300 border border-rose-800/60 text-[10px] font-sans font-medium">
+                                    ● Website is not running
+                                  </span>
+                                )}
+                              </>
                             ) : (
                               <span>—</span>
                             )}

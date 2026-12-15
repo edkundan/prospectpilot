@@ -77,20 +77,33 @@ function parseAddressParts(
 ): { city: string | null; state: string | null; country: string } {
   let city = fallbackCity || null;
   let state = fallbackState || null;
-  const country = fallbackCountry || 'United States';
+  let country = fallbackCountry || 'United States';
 
   if (address) {
-    // Typical US Google Maps format: "2620 Buell Ave, Austin, TX 78757, United States"
+    // Handles both US ("2620 Buell Ave, Austin, TX 78757, United States")
+    // and India ("Shop 12, Sector 18, Noida, Uttar Pradesh 201301, India")
     const parts = address.split(',').map((p) => p.trim());
+    if (parts.length >= 2) {
+      const lastPart = parts[parts.length - 1];
+      if (lastPart && /^[A-Za-z\s]+$/.test(lastPart)) {
+        country = lastPart;
+      }
+    }
     if (parts.length >= 3) {
       const cityPart = parts[parts.length - 3];
       const stateZipPart = parts[parts.length - 2];
       if (cityPart && !/^\d/.test(cityPart)) {
         city = cityPart;
       }
-      const stateMatch = stateZipPart?.match(/^([A-Z]{2})\b/);
-      if (stateMatch && stateMatch[1]) {
-        state = stateMatch[1];
+      const usStateMatch = stateZipPart?.match(/^([A-Z]{2})\b/);
+      if (usStateMatch && usStateMatch[1]) {
+        state = usStateMatch[1];
+      } else if (stateZipPart) {
+        // Indian / International format: "Uttar Pradesh 201301" -> "Uttar Pradesh"
+        const cleanedState = stateZipPart.replace(/\s*\d{4,6}\s*$/, '').trim();
+        if (cleanedState && !/^\d+$/.test(cleanedState)) {
+          state = cleanedState;
+        }
       }
     }
   }

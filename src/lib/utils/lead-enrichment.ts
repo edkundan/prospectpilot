@@ -72,61 +72,66 @@ export function generateRecommendedServices(lead: {
   business_name: string;
   category?: string | null;
   city?: string | null;
+  country?: string | null;
   lead_score?: number;
   social_presence?: SocialPresence | null;
 }): { names: string[]; details: AgencyServiceRecommendation[] } {
   const seed = getHash(lead.business_name);
-  const category = (lead.category || 'Contractors').toLowerCase();
+  const category = (lead.category || 'Business').toLowerCase();
+  const isIndia = (lead.country || '').toLowerCase().includes('india');
+
   const tradeWord = category.includes('roof')
     ? 'Roofing'
     : category.includes('hvac') || category.includes('air')
     ? 'HVAC'
     : category.includes('plumb')
     ? 'Plumbing'
-    : 'Home Services';
+    : lead.category || 'Local Business';
 
   const allPossibleServices: AgencyServiceRecommendation[] = [
     {
       id: 'local_seo_pack',
       name: `Google Maps & Local SEO 3-Pack Domination (${lead.city || 'Local Area'})`,
       category: 'seo_reputation',
-      reason: `Boost ${lead.business_name}'s ranking into the top 3 Google Maps spots when homeowners search for emergency "${tradeWord} repair near me".`,
-      monthlyValueEstimate: '$1,200 - $1,800/mo',
+      reason: `Boost ${lead.business_name}'s ranking into the top 3 Google Maps spots when customers search for "${tradeWord} near me".`,
+      monthlyValueEstimate: isIndia ? '₹15,000 - ₹30,000/mo' : '$1,200 - $1,800/mo',
     },
     {
       id: 'meta_paid_ads',
       name: `High-ROI Facebook & Instagram Ads Lead Engine`,
       category: 'lead_gen',
-      reason: `Run geo-targeted localized video ads targeting residential homeowners needing full ${tradeWord.toLowerCase()} replacements and seasonal maintenance.`,
-      monthlyValueEstimate: '$1,500 - $3,500/mo',
+      reason: `Run geo-targeted Reels & video ads targeting local customers looking for ${tradeWord.toLowerCase()} services.`,
+      monthlyValueEstimate: isIndia ? '₹20,000 - ₹45,000/mo' : '$1,500 - $3,500/mo',
     },
     {
       id: 'tap_to_call_funnel',
-      name: `24/7 Mobile Tap-to-Call & Emergency Dispatch Funnel`,
+      name: isIndia
+        ? `WhatsApp Instant Lead & 1-Tap Mobile Call Funnel`
+        : `24/7 Mobile Tap-to-Call & Instant Dispatch Funnel`,
       category: 'web_conversion',
-      reason: `Over 70% of emergency repair traffic comes from mobile. Deploy instant 1-tap calling headers and dispatch forms to prevent visitor loss.`,
-      monthlyValueEstimate: '$1,200 - $2,500 setup',
+      reason: `Over 75% of local traffic comes from mobile. Deploy instant WhatsApp/call buttons and lead forms to stop losing inquiries.`,
+      monthlyValueEstimate: isIndia ? '₹15,000 - ₹35,000 setup' : '$1,200 - $2,500 setup',
     },
     {
       id: 'ai_webchat_receptionist',
-      name: `AI Webchat Receptionist & Instant Calendar Booking`,
+      name: `AI Webchat & Automated Appointment Booking`,
       category: 'automation',
-      reason: `Capture qualified repair leads 24/7/365 after hours, answer common contractor FAQs, and auto-book estimates into dispatch calendar.`,
-      monthlyValueEstimate: '$600 - $1,000/mo',
+      reason: `Capture qualified leads 24/7 after hours, answer common FAQs, and auto-book consultations into your calendar.`,
+      monthlyValueEstimate: isIndia ? '₹10,000 - ₹20,000/mo' : '$600 - $1,000/mo',
     },
     {
       id: 'review_acceleration',
       name: `Automated 5-Star Google Review Acceleration System`,
       category: 'seo_reputation',
-      reason: `Automated SMS & email review follow-up sequence triggered immediately after job completion to build social proof and outrank local competitors.`,
-      monthlyValueEstimate: '$500 - $900/mo',
+      reason: `Automated WhatsApp/SMS & email review follow-up sequence after every job to build trust and outrank local competitors.`,
+      monthlyValueEstimate: isIndia ? '₹8,000 - ₹15,000/mo' : '$500 - $900/mo',
     },
     {
       id: 'speed_redesign',
       name: `Ultra-Fast High-Converting Website Redesign`,
       category: 'web_conversion',
-      reason: `Modernize website with sub-second page load speeds, trust badges, financing callouts, and conversion-optimized service landing pages.`,
-      monthlyValueEstimate: '$2,500 - $5,000 one-time',
+      reason: `Modernize website with fast page load speeds, trust badges, clear pricing/offers, and conversion-optimized landing pages.`,
+      monthlyValueEstimate: isIndia ? '₹25,000 - ₹60,000 one-time' : '$2,500 - $5,000 one-time',
     },
   ];
 
@@ -384,6 +389,7 @@ export function enrichLead(lead: Lead): Lead {
     business_name: lead.business_name,
     category: lead.category,
     city: lead.city,
+    country: lead.country,
     lead_score: lead.lead_score,
     social_presence: socialPresence,
   });

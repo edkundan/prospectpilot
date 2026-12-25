@@ -1,9 +1,10 @@
 import { createClient, isSupabaseServerConfigured } from '@/lib/supabase/server';
+import { LocalStore } from '@/lib/storage/local-store';
 import { AuditFinding, WebsiteAuditReport, LeadAudit, LeadStatus, WebsiteStatus } from '@/types';
 import { EmailCrawlerService } from '@/services/crawler/email-crawler.service';
 
-// In-memory store for fallback/local development when Supabase tables are not yet configured
-const memoryAudits: LeadAudit[] = [];
+// Persistent local store for fallback/local development when Supabase tables are not yet configured
+const getMemoryAudits = (): LeadAudit[] => LocalStore.getData().audits;
 
 export class AuditService {
   /**
@@ -577,7 +578,8 @@ export class AuditService {
         },
       });
     } else {
-      memoryAudits.unshift(auditRecord);
+      getMemoryAudits().unshift(auditRecord);
+      LocalStore.save();
     }
 
     return { audit: auditRecord, report };
@@ -588,7 +590,7 @@ export class AuditService {
    */
   static async getAuditsForLead(leadId: string): Promise<LeadAudit[]> {
     if (!isSupabaseServerConfigured()) {
-      return memoryAudits.filter((a) => a.lead_id === leadId);
+      return getMemoryAudits().filter((a) => a.lead_id === leadId);
     }
 
     const supabase = await createClient();
@@ -611,7 +613,7 @@ export class AuditService {
    */
   static async getRecentAudits(limit = 20): Promise<LeadAudit[]> {
     if (!isSupabaseServerConfigured()) {
-      return memoryAudits.slice(0, limit);
+      return getMemoryAudits().slice(0, limit);
     }
 
     const supabase = await createClient();

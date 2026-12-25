@@ -1,13 +1,14 @@
 import { createClient, isSupabaseServerConfigured } from '@/lib/supabase/server';
 import { isResilientFallbackError } from '@/lib/supabase/resilience';
+import { LocalStore } from '@/lib/storage/local-store';
 import { normalizeDomain } from '@/lib/utils/domain';
 import { enrichLead, mergeRealDataIntoNotes } from '@/lib/utils/lead-enrichment';
 import { CreateLeadInput, LeadQueryParams, UpdateLeadInput } from '@/lib/validators/lead';
 import { DashboardMetrics, Lead, LeadActivity, PaginatedResult } from '@/types';
 
-// In-memory store for fallback/local development when Supabase tables are not yet migrated
-let memoryLeads: Lead[] = [];
-const memoryActivities: LeadActivity[] = [];
+// Persistent local store for fallback/local development when Supabase is offline or tables are not yet migrated
+const getMemoryLeads = (): Lead[] => LocalStore.getData().leads;
+const getMemoryActivities = (): LeadActivity[] => LocalStore.getData().activities;
 
 export class LeadService {
   /**
@@ -29,7 +30,7 @@ export class LeadService {
     } = params;
 
     const fallbackMemory = () => {
-      let filtered = memoryLeads.filter((l) => !userId || l.user_id === userId || !l.user_id);
+      let filtered = getMemoryLeads().filter((l) => !userId || l.user_id === userId || !l.user_id);
 
       if (campaign_id) {
         filtered = filtered.filter((l) => l.campaign_id === campaign_id);
@@ -140,7 +141,7 @@ export class LeadService {
    */
   static async getLeadById(id: string, _userId: string): Promise<Lead | null> {
     if (!isSupabaseServerConfigured()) {
-      const lead = memoryLeads.find((l) => l.id === id);
+      const lead = getMemoryLeads().find((l) => l.id === id);
       return lead ? enrichLead(lead) : null;
     }
 
@@ -154,7 +155,7 @@ export class LeadService {
 
       if (error) {
         if (isResilientFallbackError(error)) {
-          const lead = memoryLeads.find((l) => l.id === id);
+          const lead = getMemoryLeads().find((l) => l.id === id);
           return lead ? enrichLead(lead) : null;
         }
         if (error.code === 'PGRST116') return null;
@@ -165,7 +166,7 @@ export class LeadService {
       return data ? enrichLead(data as Lead) : null;
     } catch (err: unknown) {
       if (isResilientFallbackError(err)) {
-        const lead = memoryLeads.find((l) => l.id === id);
+        const lead = getMemoryLeads().find((l) => l.id === id);
         return lead ? enrichLead(lead) : null;
       }
       throw err;
@@ -185,7 +186,7 @@ export class LeadService {
 
     if (!isSupabaseServerConfigured()) {
       if (domain) {
-        const found = memoryLeads.find(
+        const found = getMemoryLeads().find(
           (l) => l.normalized_domain === domain && l.id !== excludeLeadId
         );
         if (found) return { isDuplicate: true, existingLead: found };
@@ -208,7 +209,7 @@ export class LeadService {
         const { data, error } = await query.limit(1);
         if (error) {
           if (error.code === 'PGRST205' || error.message?.includes('schema cache')) {
-            const found = memoryLeads.find(
+            const found = getMemoryLeads().find(
               (l) => l.normalized_domain === domain && l.id !== excludeLeadId
             );
             if (found) return { isDuplicate: true, existingLead: found };
@@ -268,7 +269,7 @@ export class LeadService {
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
-      memoryLeads.unshift(newLead);
+      getMemoryLeads().unshift(newLead);
 
       const activity: LeadActivity = {
         id: crypto.randomUUID(),
@@ -279,7 +280,8 @@ export class LeadService {
         metadata: { source: 'manual' },
         created_at: new Date().toISOString(),
       };
-      memoryActivities.unshift(activity);
+      getMemoryActivities().unshift(activity);
+      LocalStore.save();
 
       return newLead;
     };
@@ -407,20 +409,22 @@ export class LeadService {
     }
 
     const updateInMemory = () => {
-      const index = memoryLeads.findIndex((l) => l.id === id);
+      const store = getMemoryLeads();
+      const index = store.findIndex((l) => l.id === id);
       if (index === -1) {
         throw new Error('Lead not found or access denied');
       }
 
       const updated: Lead = {
-        ...memoryLeads[index],
+        ...store[index],
         ...input,
         normalized_domain:
-          normalized !== undefined ? normalized : memoryLeads[index].normalized_domain,
+          normalized !== undefined ? normalized : store[index].normalized_domain,
         updated_at: new Date().toISOString(),
       };
-      memoryLeads[index] = updated;
-      return updated;
+      store[index] = updated;
+      LocalStore.save();
+      return enrichLead(updated);
     };
 
     if (!isSupabaseServerConfigured()) {
@@ -523,9 +527,10 @@ export class LeadService {
    */
   static async deleteLead(id: string, _userId: string): Promise<boolean> {
     if (!isSupabaseServerConfigured()) {
-      const len = memoryLeads.length;
-      memoryLeads = memoryLeads.filter((l) => !(l.id === id));
-      return memoryLeads.length < len;
+      const store = getMemoryLeads();
+      const len = store.length;
+      LocalStore.setLeads(store.filter((l) => !(l.id === id)));
+      return LocalStore.getData().leads.length < len;
     }
 
     try {
@@ -537,7 +542,7 @@ export class LeadService {
 
       if (error) {
         if (error.code === 'PGRST205' || error.message?.includes('schema cache')) {
-          memoryLeads = memoryLeads.filter((l) => !(l.id === id));
+          LocalStore.setLeads(getMemoryLeads().filter((l) => !(l.id === id)));
           return true;
         }
         console.error('Error deleting lead:', error);
@@ -546,7 +551,7 @@ export class LeadService {
 
       return true;
     } catch {
-      memoryLeads = memoryLeads.filter((l) => !(l.id === id));
+      LocalStore.setLeads(getMemoryLeads().filter((l) => !(l.id === id)));
       return true;
     }
   }
@@ -557,11 +562,12 @@ export class LeadService {
   static async deleteLeads(ids: string[], _userId: string): Promise<number> {
     if (ids.length === 0) return 0;
     const idSet = new Set(ids);
-    const initialMemLen = memoryLeads.length;
-    memoryLeads = memoryLeads.filter((l) => !idSet.has(l.id));
+    const store = getMemoryLeads();
+    const initialMemLen = store.length;
+    LocalStore.setLeads(store.filter((l) => !idSet.has(l.id)));
 
     if (!isSupabaseServerConfigured()) {
-      return initialMemLen - memoryLeads.length;
+      return initialMemLen - LocalStore.getData().leads.length;
     }
 
     try {
@@ -580,15 +586,16 @@ export class LeadService {
    * Bulk deletes all leads, optionally filtered by campaign.
    */
   static async deleteAllLeads(campaignId?: string, _userId?: string): Promise<number> {
-    const initialLen = memoryLeads.length;
+    const store = getMemoryLeads();
+    const initialLen = store.length;
     if (campaignId) {
-      memoryLeads = memoryLeads.filter((l) => l.campaign_id !== campaignId);
+      LocalStore.setLeads(store.filter((l) => l.campaign_id !== campaignId));
     } else {
-      memoryLeads = [];
+      LocalStore.setLeads([]);
     }
 
     if (!isSupabaseServerConfigured()) {
-      return initialLen - memoryLeads.length;
+      return initialLen - LocalStore.getData().leads.length;
     }
 
     try {
@@ -615,17 +622,19 @@ export class LeadService {
    */
   static async getDashboardMetrics(_userId: string): Promise<DashboardMetrics> {
     const memoryMetrics = () => {
-      const totalLeads = memoryLeads.length;
-      const qualifiedLeads = memoryLeads.filter((l) => l.lead_status === 'Qualified').length;
-      const leadsAwaitingReview = memoryLeads.filter(
+      const storeLeads = getMemoryLeads();
+      const storeActivities = getMemoryActivities();
+      const totalLeads = storeLeads.length;
+      const qualifiedLeads = storeLeads.filter((l) => l.lead_status === 'Qualified').length;
+      const leadsAwaitingReview = storeLeads.filter(
         (l) => l.lead_status === 'New' || l.lead_status === 'Analyzing'
       ).length;
 
-      const recentLeads = [...memoryLeads]
+      const recentLeads = [...storeLeads]
         .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
         .slice(0, 5);
 
-      const recentActivities = [...memoryActivities].slice(0, 5);
+      const recentActivities = [...storeActivities].slice(0, 5);
 
       return {
         totalLeads,

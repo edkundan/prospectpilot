@@ -1,5 +1,6 @@
 import { createClient, isSupabaseServerConfigured } from '@/lib/supabase/server';
 import { isResilientFallbackError } from '@/lib/supabase/resilience';
+import { LocalStore } from '@/lib/storage/local-store';
 import { CreateCampaignInput, UpdateCampaignInput } from '@/lib/validators/campaign';
 import { Campaign } from '@/types';
 
@@ -19,8 +20,8 @@ interface CampaignDbRow {
   leads?: Array<{ id: string; lead_status: string }>;
 }
 
-// In-memory store for fallback/local development when Supabase tables are not yet migrated
-let memoryCampaigns: Campaign[] = [];
+// Persistent local store for fallback/local development when Supabase is offline or tables are not yet migrated
+const getMemoryCampaigns = (): Campaign[] => LocalStore.getData().campaigns;
 
 export class CampaignService {
   /**
@@ -28,7 +29,7 @@ export class CampaignService {
    */
   static async getCampaigns(userId: string): Promise<Campaign[]> {
     if (!isSupabaseServerConfigured()) {
-      return memoryCampaigns.filter((c) => !userId || c.user_id === userId || !c.user_id);
+      return getMemoryCampaigns().filter((c) => !userId || c.user_id === userId || !c.user_id);
     }
 
     try {
@@ -43,8 +44,8 @@ export class CampaignService {
 
       if (error) {
         if (isResilientFallbackError(error)) {
-          console.warn('Supabase offline or table not migrated yet. Using resilient fallback.');
-          return memoryCampaigns.filter((c) => !userId || c.user_id === userId || !c.user_id);
+          console.warn('Supabase offline or table not migrated yet. Using persistent local store.');
+          return getMemoryCampaigns().filter((c) => !userId || c.user_id === userId || !c.user_id);
         }
         console.error('Error fetching campaigns from Supabase:', error);
         throw new Error(error.message);
@@ -74,8 +75,8 @@ export class CampaignService {
       });
     } catch (err: unknown) {
       if (isResilientFallbackError(err)) {
-        console.warn('Supabase offline or unreachable. Using resilient memory fallback.');
-        return memoryCampaigns.filter((c) => !userId || c.user_id === userId || !c.user_id);
+        console.warn('Supabase offline or unreachable. Using persistent local store.');
+        return getMemoryCampaigns().filter((c) => !userId || c.user_id === userId || !c.user_id);
       }
       throw err;
     }
@@ -86,7 +87,7 @@ export class CampaignService {
    */
   static async getCampaignById(id: string, userId: string): Promise<Campaign | null> {
     if (!isSupabaseServerConfigured()) {
-      const found = memoryCampaigns.find((c) => c.id === id);
+      const found = getMemoryCampaigns().find((c) => c.id === id);
       return found || null;
     }
 
@@ -103,7 +104,7 @@ export class CampaignService {
 
       if (error) {
         if (isResilientFallbackError(error)) {
-          const found = memoryCampaigns.find((c) => c.id === id);
+          const found = getMemoryCampaigns().find((c) => c.id === id);
           return found || null;
         }
         if (error.code === 'PGRST116') return null; // Not found
@@ -131,7 +132,7 @@ export class CampaignService {
       };
     } catch (err: unknown) {
       if (isResilientFallbackError(err)) {
-        const found = memoryCampaigns.find((c) => c.id === id);
+        const found = getMemoryCampaigns().find((c) => c.id === id);
         return found || null;
       }
       throw err;
@@ -159,7 +160,8 @@ export class CampaignService {
         leads_count: 0,
         qualified_count: 0,
       };
-      memoryCampaigns.unshift(newCampaign);
+      getMemoryCampaigns().unshift(newCampaign);
+      LocalStore.save();
       return newCampaign;
     }
 
@@ -205,7 +207,8 @@ export class CampaignService {
             leads_count: 0,
             qualified_count: 0,
           };
-          memoryCampaigns.unshift(newCampaign);
+          getMemoryCampaigns().unshift(newCampaign);
+          LocalStore.save();
           return newCampaign;
         }
         console.error('Error inserting campaign in Supabase:', error);
@@ -235,7 +238,8 @@ export class CampaignService {
           leads_count: 0,
           qualified_count: 0,
         };
-        memoryCampaigns.unshift(newCampaign);
+        getMemoryCampaigns().unshift(newCampaign);
+        LocalStore.save();
         return newCampaign;
       }
       throw err;
@@ -251,16 +255,18 @@ export class CampaignService {
     input: UpdateCampaignInput
   ): Promise<Campaign> {
     if (!isSupabaseServerConfigured()) {
-      const index = memoryCampaigns.findIndex((c) => c.id === id);
+      const store = getMemoryCampaigns();
+      const index = store.findIndex((c) => c.id === id);
       if (index === -1) {
         throw new Error('Campaign not found');
       }
-      memoryCampaigns[index] = {
-        ...memoryCampaigns[index],
+      store[index] = {
+        ...store[index],
         ...input,
         updated_at: new Date().toISOString(),
       };
-      return memoryCampaigns[index];
+      LocalStore.save();
+      return store[index];
     }
 
     try {
@@ -277,10 +283,12 @@ export class CampaignService {
 
       if (error) {
         if (isResilientFallbackError(error)) {
-          const index = memoryCampaigns.findIndex((c) => c.id === id);
+          const store = getMemoryCampaigns();
+          const index = store.findIndex((c) => c.id === id);
           if (index !== -1) {
-            memoryCampaigns[index] = { ...memoryCampaigns[index], ...input, updated_at: new Date().toISOString() };
-            return memoryCampaigns[index];
+            store[index] = { ...store[index], ...input, updated_at: new Date().toISOString() };
+            LocalStore.save();
+            return store[index];
           }
         }
         console.error('Error updating campaign:', error);
@@ -290,10 +298,12 @@ export class CampaignService {
       return data;
     } catch (err: unknown) {
       if (isResilientFallbackError(err)) {
-        const index = memoryCampaigns.findIndex((c) => c.id === id);
+        const store = getMemoryCampaigns();
+        const index = store.findIndex((c) => c.id === id);
         if (index !== -1) {
-          memoryCampaigns[index] = { ...memoryCampaigns[index], ...input, updated_at: new Date().toISOString() };
-          return memoryCampaigns[index];
+          store[index] = { ...store[index], ...input, updated_at: new Date().toISOString() };
+          LocalStore.save();
+          return store[index];
         }
       }
       throw err;
@@ -305,9 +315,10 @@ export class CampaignService {
    */
   static async deleteCampaign(id: string, _userId: string): Promise<boolean> {
     if (!isSupabaseServerConfigured()) {
-      const initialLen = memoryCampaigns.length;
-      memoryCampaigns = memoryCampaigns.filter((c) => !(c.id === id));
-      return memoryCampaigns.length < initialLen;
+      const store = getMemoryCampaigns();
+      const initialLen = store.length;
+      LocalStore.setCampaigns(store.filter((c) => !(c.id === id)));
+      return LocalStore.getData().campaigns.length < initialLen;
     }
 
     try {
@@ -319,7 +330,7 @@ export class CampaignService {
 
       if (error) {
         if (error.code === 'PGRST205' || error.message?.includes('schema cache')) {
-          memoryCampaigns = memoryCampaigns.filter((c) => c.id !== id);
+          LocalStore.setCampaigns(getMemoryCampaigns().filter((c) => c.id !== id));
           return true;
         }
         console.error('Error deleting campaign:', error);
@@ -328,7 +339,7 @@ export class CampaignService {
 
       return true;
     } catch {
-      memoryCampaigns = memoryCampaigns.filter((c) => c.id !== id);
+      LocalStore.setCampaigns(getMemoryCampaigns().filter((c) => c.id !== id));
       return true;
     }
   }

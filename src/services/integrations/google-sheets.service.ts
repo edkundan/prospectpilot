@@ -1,4 +1,5 @@
 import { Lead } from '@/types';
+import { LocalStore } from '@/lib/storage/local-store';
 
 const SHEET_HEADERS = [
   'Date',
@@ -26,16 +27,13 @@ const SHEET_HEADERS = [
   'Services to Pitch',
 ];
 
-// Runtime store for webhook URL (also reads GOOGLE_SHEETS_WEBHOOK_URL env var)
-let runtimeWebhookUrl: string | null = null;
-
 export class GoogleSheetsService {
   static getWebhookUrl(): string | null {
-    return runtimeWebhookUrl || process.env.GOOGLE_SHEETS_WEBHOOK_URL || null;
+    return LocalStore.getData().googleSheetsWebhookUrl || process.env.GOOGLE_SHEETS_WEBHOOK_URL || null;
   }
 
   static setWebhookUrl(url: string | null): void {
-    runtimeWebhookUrl = url ? url.trim() : null;
+    LocalStore.setGoogleSheetsWebhookUrl(url ? url.trim() : null);
   }
 
   static formatLeadRow(lead: Lead): (string | number)[] {

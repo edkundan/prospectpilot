@@ -1,10 +1,11 @@
 import { createClient, isSupabaseServerConfigured } from '@/lib/supabase/server';
 import { isResilientFallbackError } from '@/lib/supabase/resilience';
+import { LocalStore } from '@/lib/storage/local-store';
 import { LeadService } from '@/services/leads/lead.service';
 import { FollowUpTask, FollowUpStatus, LeadReply, ReplySentiment, LeadStatus } from '@/types';
 
-const memoryFollowUps: FollowUpTask[] = [];
-const memoryReplies: LeadReply[] = [];
+const getMemoryFollowUps = (): FollowUpTask[] => LocalStore.getData().followUps;
+const getMemoryReplies = (): LeadReply[] => LocalStore.getData().replies;
 
 export interface ScheduleFollowUpInput {
   leadId: string;
@@ -66,7 +67,8 @@ export class FollowUpService {
           if (!isResilientFallbackError(error)) {
             console.error('Error scheduling follow-up in Supabase:', error);
           }
-          memoryFollowUps.unshift(task);
+          getMemoryFollowUps().unshift(task);
+          LocalStore.save();
         } else if (data) {
           task.id = data.id;
         }
@@ -80,10 +82,12 @@ export class FollowUpService {
           metadata: { sequence_step: task.sequence_step },
         });
       } catch {
-        memoryFollowUps.unshift(task);
+        getMemoryFollowUps().unshift(task);
+        LocalStore.save();
       }
     } else {
-      memoryFollowUps.unshift(task);
+      getMemoryFollowUps().unshift(task);
+      LocalStore.save();
     }
 
     return task;
@@ -146,7 +150,7 @@ export class FollowUpService {
     const { leadId, status, overdueOnly, limit = 50 } = params;
 
     const memoryFiltered = () => {
-      let result = [...memoryFollowUps];
+      let result = [...getMemoryFollowUps()];
       if (leadId) result = result.filter((f) => f.lead_id === leadId);
       if (status) result = result.filter((f) => f.status === status);
       if (overdueOnly) {
@@ -209,17 +213,19 @@ export class FollowUpService {
     userId?: string
   ): Promise<FollowUpTask> {
     const updateInMemory = () => {
-      const idx = memoryFollowUps.findIndex((f) => f.id === id);
+      const store = getMemoryFollowUps();
+      const idx = store.findIndex((f) => f.id === id);
       if (idx === -1) throw new Error('Follow-up task not found');
 
-      memoryFollowUps[idx] = {
-        ...memoryFollowUps[idx],
+      store[idx] = {
+        ...store[idx],
         status,
-        notes: notes !== undefined ? notes : memoryFollowUps[idx].notes,
-        scheduled_at: rescheduleDate || memoryFollowUps[idx].scheduled_at,
+        notes: notes !== undefined ? notes : store[idx].notes,
+        scheduled_at: rescheduleDate || store[idx].scheduled_at,
         completed_at: status === 'completed' ? new Date().toISOString() : null,
       };
-      return memoryFollowUps[idx];
+      LocalStore.save();
+      return store[idx];
     };
 
     if (!isSupabaseServerConfigured()) {
@@ -379,7 +385,8 @@ export class FollowUpService {
           if (!isResilientFallbackError(error)) {
             console.error('Error inserting reply to Supabase:', error);
           }
-          memoryReplies.unshift(reply);
+          getMemoryReplies().unshift(reply);
+          LocalStore.save();
         } else if (data) {
           reply.id = data.id;
         }
@@ -398,7 +405,8 @@ export class FollowUpService {
           metadata: { sentiment, reply_id: reply.id },
         });
       } catch {
-        memoryReplies.unshift(reply);
+        getMemoryReplies().unshift(reply);
+        LocalStore.save();
         if (targetStatus) {
           try {
             await LeadService.updateLead(leadId, userId || '', { lead_status: targetStatus });
@@ -406,7 +414,8 @@ export class FollowUpService {
         }
       }
     } else {
-      memoryReplies.unshift(reply);
+      getMemoryReplies().unshift(reply);
+      LocalStore.save();
       if (targetStatus) {
         try {
           await LeadService.updateLead(leadId, userId || '', { lead_status: targetStatus });
@@ -424,7 +433,7 @@ export class FollowUpService {
     const { leadId, sentiment, limit = 50 } = params;
 
     const memoryFiltered = () => {
-      let res = [...memoryReplies];
+      let res = [...getMemoryReplies()];
       if (leadId) res = res.filter((r) => r.lead_id === leadId);
       if (sentiment) res = res.filter((r) => r.sentiment === sentiment);
       return res.slice(0, limit);

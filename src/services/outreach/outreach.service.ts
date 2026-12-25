@@ -1,5 +1,6 @@
 import { createClient, isSupabaseServerConfigured } from '@/lib/supabase/server';
 import { isResilientFallbackError } from '@/lib/supabase/resilience';
+import { LocalStore } from '@/lib/storage/local-store';
 import { LeadService } from '@/services/leads/lead.service';
 import {
   OutreachDraft,
@@ -9,7 +10,7 @@ import {
   WebsiteAuditReport,
 } from '@/types';
 
-let memoryDrafts: OutreachDraft[] = [];
+const getMemoryDrafts = (): OutreachDraft[] => LocalStore.getData().outreachDrafts;
 
 export interface GenerateDraftOptions {
   leadId: string;
@@ -268,7 +269,8 @@ ${agencyName}`;
           if (!isResilientFallbackError(error)) {
             console.error('Failed to save outreach draft to Supabase:', error);
           }
-          memoryDrafts.unshift(draft);
+          getMemoryDrafts().unshift(draft);
+          LocalStore.save();
         } else if (data) {
           draft.id = data.id;
         }
@@ -285,10 +287,12 @@ ${agencyName}`;
           },
         });
       } catch {
-        memoryDrafts.unshift(draft);
+        getMemoryDrafts().unshift(draft);
+        LocalStore.save();
       }
     } else {
-      memoryDrafts.unshift(draft);
+      getMemoryDrafts().unshift(draft);
+      LocalStore.save();
     }
 
     return draft;
@@ -306,7 +310,7 @@ ${agencyName}`;
     const { status, leadId, campaignId, limit = 50 } = params;
 
     const memoryFiltered = () => {
-      let result = [...memoryDrafts];
+      let result = [...getMemoryDrafts()];
       if (status) result = result.filter((d) => d.status === status);
       if (leadId) result = result.filter((d) => d.lead_id === leadId);
       if (campaignId) result = result.filter((d) => d.campaign_id === campaignId);
@@ -359,22 +363,24 @@ ${agencyName}`;
    */
   static async updateDraft(id: string, input: UpdateDraftInput, userId?: string): Promise<OutreachDraft> {
     const updateInMemory = async () => {
-      const idx = memoryDrafts.findIndex((d) => d.id === id);
+      const store = getMemoryDrafts();
+      const idx = store.findIndex((d) => d.id === id);
       if (idx === -1) throw new Error('Outreach draft not found');
 
       const approvedAt =
-        input.status === 'approved' ? new Date().toISOString() : memoryDrafts[idx].approved_at;
+        input.status === 'approved' ? new Date().toISOString() : store[idx].approved_at;
 
-      memoryDrafts[idx] = {
-        ...memoryDrafts[idx],
+      store[idx] = {
+        ...store[idx],
         ...input,
         approved_at: approvedAt,
         updated_at: new Date().toISOString(),
       };
+      LocalStore.save();
 
-      if (input.status === 'sent' && memoryDrafts[idx].lead_id) {
+      if (input.status === 'sent' && store[idx].lead_id) {
         try {
-          await LeadService.updateLead(memoryDrafts[idx].lead_id, userId || '', {
+          await LeadService.updateLead(store[idx].lead_id, userId || '', {
             lead_status: 'Contacted',
           });
         } catch {
@@ -382,7 +388,7 @@ ${agencyName}`;
         }
       }
 
-      return memoryDrafts[idx];
+      return store[idx];
     };
 
     if (!isSupabaseServerConfigured()) {
@@ -466,21 +472,22 @@ ${agencyName}`;
    */
   static async deleteDraft(id: string): Promise<boolean> {
     if (!isSupabaseServerConfigured()) {
-      const len = memoryDrafts.length;
-      memoryDrafts = memoryDrafts.filter((d) => d.id !== id);
-      return memoryDrafts.length < len;
+      const store = getMemoryDrafts();
+      const len = store.length;
+      LocalStore.setOutreachDrafts(store.filter((d) => d.id !== id));
+      return LocalStore.getData().outreachDrafts.length < len;
     }
 
     try {
       const supabase = await createClient();
       const { error } = await supabase.from('outreach_drafts').delete().eq('id', id);
       if (error) {
-        memoryDrafts = memoryDrafts.filter((d) => d.id !== id);
+        LocalStore.setOutreachDrafts(getMemoryDrafts().filter((d) => d.id !== id));
         return true;
       }
       return true;
     } catch {
-      memoryDrafts = memoryDrafts.filter((d) => d.id !== id);
+      LocalStore.setOutreachDrafts(getMemoryDrafts().filter((d) => d.id !== id));
       return true;
     }
   }

@@ -107,7 +107,10 @@ export class CampaignService {
           const found = getMemoryCampaigns().find((c) => c.id === id);
           return found || null;
         }
-        if (error.code === 'PGRST116') return null; // Not found
+        if (error.code === 'PGRST116') {
+          const found = getMemoryCampaigns().find((c) => c.id === id);
+          return found || null;
+        }
         console.error('Error fetching campaign by id:', error);
         throw new Error(error.message);
       }

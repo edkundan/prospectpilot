@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getAuthenticatedUserId } from '@/lib/supabase/auth-helper';
 import { CampaignService } from '@/services/campaigns/campaign.service';
 import { DiscoveryService } from '@/services/discovery/discovery.service';
+import { LocalStore } from '@/lib/storage/local-store';
 
 const discoveryRunSchema = z.object({
   campaignId: z.string().uuid(),
@@ -34,13 +35,28 @@ export async function POST(request: Request) {
 
     const { campaignId, providerId, ...criteria } = parseResult.data;
 
-    // Verify campaign exists
-    const campaign = await CampaignService.getCampaignById(campaignId, userId);
+    // Verify campaign exists (if stale tab after restart, auto-restore into LocalStore)
+    let campaign = await CampaignService.getCampaignById(campaignId, userId);
     if (!campaign) {
-      return NextResponse.json(
-        { success: false, error: 'Target campaign not found' },
-        { status: 404 }
-      );
+      const now = new Date().toISOString();
+      campaign = {
+        id: campaignId,
+        user_id: userId,
+        name: `${criteria.businessCategory} — ${criteria.city || criteria.state || criteria.country}`,
+        country: criteria.country || 'United States',
+        state: criteria.state || null,
+        city: criteria.city || null,
+        business_category: criteria.businessCategory || 'HVAC Contractors',
+        target_leads: criteria.targetCount || 100,
+        minimum_score: criteria.minimumScore || 50,
+        status: 'active',
+        created_at: now,
+        updated_at: now,
+        leads_count: 0,
+        qualified_count: 0,
+      };
+      LocalStore.getData().campaigns.unshift(campaign);
+      LocalStore.save();
     }
 
     const job =

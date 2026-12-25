@@ -94,7 +94,7 @@ export default function DiscoveryPage() {
       let consecutiveErrors = 0;
       while (
         (finalJob.status === 'in_progress' || finalJob.status === 'pending') &&
-        Date.now() - pollStart < 180000
+        Date.now() - pollStart < 600000
       ) {
         await new Promise((r) => setTimeout(r, 2000));
         const statusRes = await safeFetchJson<DiscoveryJobStatus>(
@@ -103,6 +103,9 @@ export default function DiscoveryPage() {
         if (statusRes.ok && statusRes.data) {
           consecutiveErrors = 0;
           finalJob = statusRes.data;
+          if (finalJob.status === 'completed' || finalJob.status === 'failed') {
+            break;
+          }
         } else {
           consecutiveErrors++;
           if (consecutiveErrors >= 5) {

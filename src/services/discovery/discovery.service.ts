@@ -60,8 +60,8 @@ export class DiscoveryService {
       isDefault: isLocalConfigured
         ? p.id === 'local_system'
         : isGoogleConfigured
-        ? p.id === 'google_places'
-        : p.id === 'sandbox',
+          ? p.id === 'google_places'
+          : p.id === 'sandbox',
     }));
   }
 
@@ -118,8 +118,8 @@ export class DiscoveryService {
       providerId = localSystemProvider.isConfigured()
         ? 'local_system'
         : googleProvider.isConfigured()
-        ? 'google_places'
-        : 'sandbox';
+          ? 'google_places'
+          : 'sandbox';
     }
 
     const provider = providersRegistry.get(providerId) || localSystemProvider;
@@ -187,6 +187,90 @@ export class DiscoveryService {
       criteria.offset = existingCount;
       criteria.existingCount = existingCount;
 
+      const insertedLeads: Lead[] = [];
+      let streamedCount = 0;
+
+      const persistBatch = async (batch: RawBusinessRecord[]) => {
+        const chunkSize = 5;
+        for (let i = 0; i < batch.length; i += chunkSize) {
+          const chunk = batch.slice(i, i + chunkSize);
+          await Promise.all(
+            chunk.map(async (raw) => {
+              try {
+                const meta = raw.metadata || {};
+                const hasRealSocialOrRating =
+                  meta.googleRating != null ||
+                  meta.googlePlaceUrl != null ||
+                  meta.contactPageUrl != null ||
+                  meta.ownerName != null ||
+                  meta.instagramFollowers != null ||
+                  (meta.socialLinks && Object.keys(meta.socialLinks as object).length > 0);
+
+                const realDataNote = hasRealSocialOrRating
+                  ? `[REAL_DATA]${JSON.stringify({
+                      googleRating: meta.googleRating ?? null,
+                      googleReviewsCount: meta.googleReviewsCount ?? null,
+                      googlePlaceUrl: meta.googlePlaceUrl ?? null,
+                      contactPageUrl: meta.contactPageUrl ?? null,
+                      ownerName: meta.ownerName ?? null,
+                      instagramFollowers: meta.instagramFollowers ?? null,
+                      socialLinks: meta.socialLinks ?? {},
+                    })}[/REAL_DATA]`
+                  : null;
+
+                const websiteStatus =
+                  meta.websiteReachable === true
+                    ? 'live'
+                    : raw.website && meta.websiteReachable === false
+                    ? 'down'
+                    : 'unknown';
+
+                const safeEmail =
+                  raw.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw.email) ? raw.email : null;
+
+                const validated = createLeadSchema.parse({
+                  business_name: raw.businessName,
+                  website: raw.website || null,
+                  campaign_id: criteria.campaignId,
+                  phone: raw.phone || null,
+                  email: safeEmail,
+                  address: raw.address || null,
+                  city: raw.city || criteria.city || null,
+                  state: raw.state || criteria.state || null,
+                  country: raw.country || criteria.country || 'United States',
+                  category: raw.category || criteria.businessCategory,
+                  source: raw.source || provider.id,
+                  website_status: websiteStatus,
+                  lead_score: criteria.minimumScore || 65,
+                  lead_status: 'New',
+                  notes: realDataNote,
+                });
+
+                const created = await LeadService.createLead(userId, validated);
+                insertedLeads.push(enrichLead(created));
+                job.recordsInserted++;
+              } catch (recordErr: unknown) {
+                const msg = recordErr instanceof Error ? recordErr.message : String(recordErr);
+                if (msg.includes('Duplicate lead')) {
+                  job.duplicatesSkipped++;
+                } else {
+                  job.errors.push(`Error processing "${raw.businessName}": ${msg}`);
+                }
+              }
+            })
+          );
+        }
+      };
+
+      criteria.onProgress = async (message: string, batchRecords?: RawBusinessRecord[]) => {
+        job.message = message;
+        if (batchRecords && batchRecords.length > 0) {
+          streamedCount += batchRecords.length;
+          job.recordsFound = streamedCount;
+          await persistBatch(batchRecords);
+        }
+      };
+
       // 1. Fetch raw candidate business records from authorized provider
       const rawRecords: RawBusinessRecord[] = await provider.discover(criteria);
       job.recordsFound = rawRecords.length;
@@ -198,76 +282,9 @@ export class DiscoveryService {
         return job;
       }
 
-      // 2. Process records concurrently in parallel chunks for maximum throughput and low latency
-      const insertedLeads: Lead[] = [];
-      const chunkSize = 5;
-      for (let i = 0; i < rawRecords.length; i += chunkSize) {
-        const chunk = rawRecords.slice(i, i + chunkSize);
-        await Promise.all(
-          chunk.map(async (raw) => {
-            try {
-              const meta = raw.metadata || {};
-              const hasRealSocialOrRating =
-                meta.googleRating != null ||
-                meta.googlePlaceUrl != null ||
-                meta.contactPageUrl != null ||
-                meta.ownerName != null ||
-                meta.instagramFollowers != null ||
-                (meta.socialLinks && Object.keys(meta.socialLinks as object).length > 0);
-
-              const realDataNote = hasRealSocialOrRating
-                ? `[REAL_DATA]${JSON.stringify({
-                    googleRating: meta.googleRating ?? null,
-                    googleReviewsCount: meta.googleReviewsCount ?? null,
-                    googlePlaceUrl: meta.googlePlaceUrl ?? null,
-                    contactPageUrl: meta.contactPageUrl ?? null,
-                    ownerName: meta.ownerName ?? null,
-                    instagramFollowers: meta.instagramFollowers ?? null,
-                    socialLinks: meta.socialLinks ?? {},
-                  })}[/REAL_DATA]`
-                : null;
-
-              const websiteStatus =
-                meta.websiteReachable === true
-                  ? 'live'
-                  : raw.website && meta.websiteReachable === false
-                  ? 'down'
-                  : 'unknown';
-
-              const safeEmail =
-                raw.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw.email) ? raw.email : null;
-
-              const validated = createLeadSchema.parse({
-                business_name: raw.businessName,
-                website: raw.website || null,
-                campaign_id: criteria.campaignId,
-                phone: raw.phone || null,
-                email: safeEmail,
-                address: raw.address || null,
-                city: raw.city || criteria.city || null,
-                state: raw.state || criteria.state || null,
-                country: raw.country || criteria.country || 'United States',
-                category: raw.category || criteria.businessCategory,
-                source: raw.source || provider.id,
-                website_status: websiteStatus,
-                lead_score: criteria.minimumScore || 65,
-                lead_status: 'New',
-                notes: realDataNote,
-              });
-
-              const created = await LeadService.createLead(userId, validated);
-              insertedLeads.push(enrichLead(created));
-              job.recordsInserted++;
-            } catch (recordErr: unknown) {
-              const msg = recordErr instanceof Error ? recordErr.message : String(recordErr);
-              if (msg.includes('Duplicate lead')) {
-                job.duplicatesSkipped++;
-              } else {
-                job.errors.push(`Error processing "${raw.businessName}": ${msg}`);
-              }
-            }
-          })
-        );
+      // 2. Persist any remaining records if provider didn't stream via onProgress
+      if (streamedCount === 0) {
+        await persistBatch(rawRecords);
       }
 
       // 3. Auto-sync newly discovered leads to Google Sheets if webhook is configured

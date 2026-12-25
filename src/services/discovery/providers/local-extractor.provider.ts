@@ -130,20 +130,16 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
     const locationParts = [criteria.city, criteria.state, criteria.country].filter(Boolean);
     const locationQuery = locationParts.join(', ');
 
-    let searchQuery = `${criteria.businessCategory} in ${locationQuery}`;
-    if (criteria.offset && criteria.offset >= 20) {
-      const variations = [
-        `${criteria.businessCategory} in ${locationQuery}`,
-        `Best ${criteria.businessCategory} in ${locationQuery}`,
-        `Commercial ${criteria.businessCategory} in ${locationQuery}`,
-        `Emergency ${criteria.businessCategory} near ${locationQuery}`,
-        `Residential ${criteria.businessCategory} in ${locationQuery}`,
-      ];
-      const idx = Math.floor(criteria.offset / 20) % variations.length;
-      searchQuery = variations[idx];
-    }
+    const queryVariations = [
+      `${criteria.businessCategory} in ${locationQuery}`,
+      `Best ${criteria.businessCategory} in ${locationQuery}`,
+      `Top ${criteria.businessCategory} near ${locationQuery}`,
+      `${criteria.businessCategory} services in ${locationQuery}`,
+      `Commercial ${criteria.businessCategory} in ${locationQuery}`,
+    ];
 
-    const desiredCount = Math.min(Math.max(criteria.targetCount || 10, 1), 30);
+    const startVariationIdx = criteria.offset ? Math.floor(criteria.offset / 20) % queryVariations.length : 0;
+    const desiredCount = Math.min(Math.max(criteria.targetCount || 10, 1), 150);
     const skipCount = criteria.offset ? criteria.offset % 20 : 0;
     const totalToCollect = desiredCount + skipCount;
 
@@ -177,139 +173,202 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
       placeUrl: string;
     }> = [];
 
-    try {
-      const page = await browser.newPage();
-      await page.setUserAgent(
+    const setupLightweightPage = async () => {
+      const p = await browser.newPage();
+      await p.setUserAgent(
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
       );
-      await page.setViewport({ width: 1280, height: 900 });
-
-      // Block heavy image/font requests to make scraping 3x faster
-      await page.setRequestInterception(true);
-      page.on('request', (req) => {
+      await p.setViewport({ width: 1280, height: 900 });
+      await p.setRequestInterception(true);
+      p.on('request', (req) => {
         const type = req.resourceType();
-        if (type === 'image' || type === 'media' || type === 'font') {
+        if (type === 'image' || type === 'media' || type === 'font' || type === 'stylesheet') {
           req.abort();
         } else {
           req.continue();
         }
       });
+      return p;
+    };
 
-      const mapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(searchQuery)}?hl=en`;
-      await page.goto(mapsUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    try {
+      const searchPage = await setupLightweightPage();
+      const collectedMap = new Map<string, { name: string; url: string }>();
 
-      // Wait for Google Maps results feed
-      await page.waitForSelector('div[role="feed"]', { timeout: 15000 }).catch(() => null);
-
-      // Scroll the feed until we have enough unique place URLs or hit end of list
-      let placeLinks: Array<{ name: string; url: string }> = [];
-      let previousCount = 0;
-      let stagnantRounds = 0;
-
-      for (let scrollRound = 0; scrollRound < 10; scrollRound++) {
-        placeLinks = await page.evaluate(() => {
-          const links = Array.from(
-            document.querySelectorAll('div[role="feed"] a[href*="/maps/place/"]')
+      // Loop over query variations until we collect enough unique places (handles 50 / 100+ batches!)
+      for (let v = 0; v < queryVariations.length && collectedMap.size < totalToCollect; v++) {
+        const q = queryVariations[(startVariationIdx + v) % queryVariations.length];
+        if (criteria.onProgress) {
+          await criteria.onProgress(
+            `Searching Google Maps (${collectedMap.size}/${desiredCount} found so far)...`
           );
-          const seen = new Set<string>();
-          const results: Array<{ name: string; url: string }> = [];
-          for (const el of links) {
-            const href = el.getAttribute('href') || '';
-            const name = el.getAttribute('aria-label') || el.textContent?.trim() || '';
-            if (href && name && !seen.has(href)) {
-              seen.add(href);
-              results.push({ name, url: href });
-            }
-          }
-          return results;
-        });
-
-        if (placeLinks.length >= totalToCollect) {
-          break;
         }
 
-        if (placeLinks.length === previousCount) {
-          stagnantRounds++;
-          if (stagnantRounds >= 3) break;
-        } else {
-          stagnantRounds = 0;
-        }
-        previousCount = placeLinks.length;
-
-        // Scroll feed container down
-        await page.evaluate(() => {
-          const feed = document.querySelector('div[role="feed"]');
-          if (feed) {
-            feed.scrollTop = feed.scrollHeight;
-          }
-        });
-        await new Promise((r) => setTimeout(r, 1200));
-      }
-
-      const targetSlice = placeLinks.slice(skipCount, skipCount + desiredCount);
-
-      for (const item of targetSlice) {
         try {
-          await page.goto(item.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
-          await page.waitForSelector('h1', { timeout: 6000 }).catch(() => null);
-          await new Promise((r) => setTimeout(r, 700));
+          const mapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(q)}?hl=en`;
+          await searchPage.goto(mapsUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
+          await searchPage.waitForSelector('div[role="feed"]', { timeout: 12000 }).catch(() => null);
 
-          const details = await page.evaluate(() => {
-            const h1 = document.querySelector('h1')?.textContent?.trim() || '';
-            const websiteEl = document.querySelector(
-              'a[data-item-id="authority"]'
-            ) as HTMLAnchorElement | null;
-            const website = websiteEl?.href || null;
+          let previousSize = collectedMap.size;
+          let stagnantRounds = 0;
+          const maxScrolls = desiredCount > 25 ? 18 : 10;
 
-            const phoneEl = document.querySelector('button[data-item-id^="phone:tel:"]');
-            const phone =
-              phoneEl?.getAttribute('aria-label')?.replace(/^Phone:\s*/i, '').trim() ||
-              phoneEl?.textContent?.trim() ||
-              null;
+          for (let scrollRound = 0; scrollRound < maxScrolls; scrollRound++) {
+            const batchLinks = await searchPage.evaluate(() => {
+              const links = Array.from(
+                document.querySelectorAll('div[role="feed"] a[href*="/maps/place/"]')
+              );
+              const results: Array<{ name: string; url: string }> = [];
+              for (const el of links) {
+                const href = el.getAttribute('href') || '';
+                const name = el.getAttribute('aria-label') || el.textContent?.trim() || '';
+                if (href && name) {
+                  results.push({ name, url: href });
+                }
+              }
+              return results;
+            });
 
-            const addressEl = document.querySelector('button[data-item-id="address"]');
-            const address =
-              addressEl?.getAttribute('aria-label')?.replace(/^Address:\s*/i, '').trim() ||
-              addressEl?.textContent?.trim() ||
-              null;
+            for (const link of batchLinks) {
+              const key = link.name.toLowerCase().trim();
+              if (!collectedMap.has(key)) {
+                collectedMap.set(key, link);
+              }
+            }
 
-            const ratingEl = document.querySelector('div.F7nice span[aria-hidden="true"]');
-            const ratingStr = ratingEl?.textContent?.trim() || '';
-            const rating = ratingStr ? parseFloat(ratingStr) : null;
+            if (collectedMap.size >= totalToCollect) break;
 
-            const reviewsEl = document.querySelector('div.F7nice span[aria-label*="review"]');
-            const reviewsLabel = reviewsEl?.getAttribute('aria-label') || '';
-            const reviewsMatch = reviewsLabel.match(/([\d,]+)/);
-            const reviewsCount = reviewsMatch
-              ? parseInt(reviewsMatch[1].replace(/,/g, ''), 10)
-              : null;
+            if (collectedMap.size === previousSize) {
+              stagnantRounds++;
+              if (stagnantRounds >= 3) break;
+            } else {
+              stagnantRounds = 0;
+            }
+            previousSize = collectedMap.size;
 
-            return { h1, website, phone, address, rating, reviewsCount };
-          });
-
-          const businessName = details.h1 || item.name;
-          if (!businessName) continue;
-
-          scrapedPlaces.push({
-            businessName,
-            website: cleanWebsiteUrl(details.website),
-            phone: details.phone,
-            address: details.address,
-            rating: Number.isFinite(details.rating) ? details.rating : null,
-            reviewsCount: Number.isFinite(details.reviewsCount) ? details.reviewsCount : null,
-            placeUrl: item.url.split('?')[0],
-          });
+            await searchPage.evaluate(() => {
+              const feed = document.querySelector('div[role="feed"]');
+              if (feed) {
+                feed.scrollTop = feed.scrollHeight;
+              }
+            });
+            await new Promise((r) => setTimeout(r, 1000));
+          }
         } catch {
-          // Skip individual place timeout and continue with remaining results
+          // Continue to next query variation if one times out
         }
       }
 
-      // Now crawl each real website in parallel chunks to extract live email, contactPageUrl, and real social links
+      await searchPage.close().catch(() => {});
+
+      const allLinks = Array.from(collectedMap.values());
+      const targetSlice = allLinks.slice(skipCount, skipCount + desiredCount);
+
+      if (criteria.onProgress) {
+        await criteria.onProgress(
+          `Extracting details for ${targetSlice.length} businesses from Google Maps...`
+        );
+      }
+
+      // Parallel 3-tab pool for fast place detail extraction
+      const poolSize = 3;
+      const pages = await Promise.all(
+        Array.from({ length: Math.min(poolSize, Math.max(targetSlice.length, 1)) }, () =>
+          setupLightweightPage()
+        )
+      );
+
+      for (let i = 0; i < targetSlice.length; i += pages.length) {
+        const chunk = targetSlice.slice(i, i + pages.length);
+        const extracted = await Promise.all(
+          chunk.map(async (item, idx) => {
+            const p = pages[idx];
+            try {
+              await p.goto(item.url, { waitUntil: 'domcontentloaded', timeout: 12000 });
+              await p.waitForSelector('h1', { timeout: 5000 }).catch(() => null);
+              await new Promise((r) => setTimeout(r, 450));
+
+              const details = await p.evaluate(() => {
+                const h1 = document.querySelector('h1')?.textContent?.trim() || '';
+                const websiteEl = document.querySelector(
+                  'a[data-item-id="authority"]'
+                ) as HTMLAnchorElement | null;
+                const website = websiteEl?.href || null;
+
+                const phoneEl = document.querySelector('button[data-item-id^="phone:tel:"]');
+                const phone =
+                  phoneEl?.getAttribute('aria-label')?.replace(/^Phone:\s*/i, '').trim() ||
+                  phoneEl?.textContent?.trim() ||
+                  null;
+
+                const addressEl = document.querySelector('button[data-item-id="address"]');
+                const address =
+                  addressEl?.getAttribute('aria-label')?.replace(/^Address:\s*/i, '').trim() ||
+                  addressEl?.textContent?.trim() ||
+                  null;
+
+                const ratingEl = document.querySelector('div.F7nice span[aria-hidden="true"]');
+                const ratingStr = ratingEl?.textContent?.trim() || '';
+                const rating = ratingStr ? parseFloat(ratingStr) : null;
+
+                const reviewsEl = document.querySelector('div.F7nice span[aria-label*="review"]');
+                const reviewsLabel = reviewsEl?.getAttribute('aria-label') || '';
+                const reviewsMatch = reviewsLabel.match(/([\d,]+)/);
+                const reviewsCount = reviewsMatch
+                  ? parseInt(reviewsMatch[1].replace(/,/g, ''), 10)
+                  : null;
+
+                return { h1, website, phone, address, rating, reviewsCount };
+              });
+
+              const businessName = details.h1 || item.name;
+              if (!businessName) return null;
+
+              return {
+                businessName,
+                website: cleanWebsiteUrl(details.website),
+                phone: details.phone,
+                address: details.address,
+                rating: Number.isFinite(details.rating) ? details.rating : null,
+                reviewsCount: Number.isFinite(details.reviewsCount) ? details.reviewsCount : null,
+                placeUrl: item.url.split('?')[0],
+              };
+            } catch {
+              return null;
+            }
+          })
+        );
+
+        for (const row of extracted) {
+          if (row) scrapedPlaces.push(row);
+        }
+
+        if (criteria.onProgress && scrapedPlaces.length > 0 && i % 9 === 0) {
+          await criteria.onProgress(
+            `Extracted ${scrapedPlaces.length}/${targetSlice.length} Google Maps profiles...`
+          );
+        }
+      }
+
+      // Close extra tabs, keep 1 page for optional quick Chrome fallback if batch is small
+      for (let idx = 1; idx < pages.length; idx++) {
+        await pages[idx].close().catch(() => {});
+      }
+      const page = pages[0];
+
+      // Crawl websites in fast parallel chunks of 8 and stream each batch to DB immediately!
       const records: RawBusinessRecord[] = [];
-      const chunkSize = 5;
+      const chunkSize = 8;
+      const enableDeepChromeFallback = desiredCount <= 25;
 
       for (let i = 0; i < scrapedPlaces.length; i += chunkSize) {
         const chunk = scrapedPlaces.slice(i, i + chunkSize);
+        if (criteria.onProgress) {
+          await criteria.onProgress(
+            `Crawling websites for emails, owners & socials (${Math.min(i + chunk.length, scrapedPlaces.length)}/${scrapedPlaces.length})...`
+          );
+        }
+
         const crawledChunk = await Promise.all(
           chunk.map(async (place) => {
             let email: string | null = null;
@@ -352,12 +411,17 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
           })
         );
 
-        // Headless Chrome fallback for JS-rendered / Cloudflare sites + real Instagram follower count
+        const batchRecords: RawBusinessRecord[] = [];
+
         for (const item of crawledChunk) {
-          if (item.place.website && (!item.email || !item.websiteReachable || Object.keys(item.socialLinks).length === 0)) {
+          if (
+            enableDeepChromeFallback &&
+            item.place.website &&
+            (!item.email || !item.websiteReachable || Object.keys(item.socialLinks).length === 0)
+          ) {
             try {
-              await page.goto(item.place.website, { waitUntil: 'domcontentloaded', timeout: 10000 });
-              await new Promise((r) => setTimeout(r, 1200));
+              await page.goto(item.place.website, { waitUntil: 'domcontentloaded', timeout: 7000 });
+              await new Promise((r) => setTimeout(r, 800));
               const renderedHtml = await page.content();
               if (renderedHtml && renderedHtml.length > 200) {
                 item.websiteReachable = true;
@@ -380,41 +444,16 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
                 if (!item.ownerName) {
                   item.ownerName = EmailCrawlerService.extractOwnerNameFromHtml(renderedHtml);
                 }
-
-                // If still no email and we have a contactPageUrl, scan the contact page in Chrome too
-                if (!item.email && item.contactPageUrl && item.contactPageUrl !== item.place.website) {
-                  try {
-                    await page.goto(item.contactPageUrl, { waitUntil: 'domcontentloaded', timeout: 8000 });
-                    await new Promise((r) => setTimeout(r, 800));
-                    const contactRenderedHtml = await page.content();
-                    const cExtracted = EmailCrawlerService.extractEmailsFromHtml(contactRenderedHtml);
-                    const cEmails = [...cExtracted.mailtoEmails, ...cExtracted.textEmails];
-                    if (cEmails.length > 0) {
-                      let host = '';
-                      try {
-                        host = new URL(item.place.website).hostname.replace(/^www\./, '');
-                      } catch {
-                        // ignore
-                      }
-                      item.email = EmailCrawlerService.pickBestEmail(cEmails, host, cExtracted.mailtoEmails).primary;
-                    }
-                    const cSocials = EmailCrawlerService.extractSocialLinks(contactRenderedHtml, item.place.website);
-                    item.socialLinks = { ...cSocials, ...item.socialLinks };
-                  } catch {
-                    // ignore contact page timeout
-                  }
-                }
               }
             } catch {
               // ignore site timeout in Chrome fallback
             }
           }
 
-          // Fetch real Instagram follower count if Instagram profile was found
           let instagramFollowers: number | null = null;
-          if (item.socialLinks.instagram) {
+          if (enableDeepChromeFallback && item.socialLinks.instagram) {
             try {
-              await page.goto(item.socialLinks.instagram, { waitUntil: 'domcontentloaded', timeout: 8000 });
+              await page.goto(item.socialLinks.instagram, { waitUntil: 'domcontentloaded', timeout: 6000 });
               const metaContent = await page.evaluate(
                 () =>
                   document.querySelector('meta[name="description"]')?.getAttribute('content') ||
@@ -434,7 +473,7 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
             criteria.country
           );
 
-          records.push({
+          const rec: RawBusinessRecord = {
             businessName: item.place.businessName,
             website: item.place.website,
             phone: item.place.phone,
@@ -455,7 +494,18 @@ export class LocalSystemDiscoveryProvider implements IDiscoveryProvider {
               socialLinks: item.socialLinks,
               instagramFollowers,
             },
-          });
+          };
+
+          records.push(rec);
+          batchRecords.push(rec);
+        }
+
+        // Stream each crawled batch to DiscoveryService immediately!
+        if (criteria.onProgress && batchRecords.length > 0) {
+          await criteria.onProgress(
+            `Saved ${records.length}/${scrapedPlaces.length} leads...`,
+            batchRecords
+          );
         }
       }
 

@@ -8,6 +8,7 @@ export interface DiscoveryCriteria {
   minimumScore?: number;
   offset?: number;
   existingCount?: number;
+  onProgress?: (message: string, batchRecords?: RawBusinessRecord[]) => Promise<void> | void;
 }
 
 export interface RawBusinessRecord {

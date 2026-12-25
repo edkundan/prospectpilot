@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Campaign, DiscoveryJobStatus } from '@/types';
 import { safeFetchJson } from '@/lib/utils/api-client';
+import { DiscoveryProgressCard } from '@/components/campaigns/discovery-progress';
 
 interface ProviderOption {
   id: string;
@@ -32,6 +33,7 @@ export default function DiscoveryPage() {
   const [batchCount, setBatchCount] = useState<number>(10);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [liveJob, setLiveJob] = useState<DiscoveryJobStatus | null>(null);
   const [jobResult, setJobResult] = useState<DiscoveryJobStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,6 +69,7 @@ export default function DiscoveryPage() {
 
     setIsRunning(true);
     setError(null);
+    setLiveJob(null);
     setJobResult(null);
 
     try {
@@ -90,6 +93,7 @@ export default function DiscoveryPage() {
       }
 
       let finalJob = res.data;
+      setLiveJob(finalJob);
       const pollStart = Date.now();
       let consecutiveErrors = 0;
       while (
@@ -103,6 +107,7 @@ export default function DiscoveryPage() {
         if (statusRes.ok && statusRes.data) {
           consecutiveErrors = 0;
           finalJob = statusRes.data;
+          setLiveJob(finalJob);
           if (finalJob.status === 'completed' || finalJob.status === 'failed') {
             break;
           }
@@ -265,6 +270,10 @@ export default function DiscoveryPage() {
                   <option value={100}>100 candidate businesses (Full campaign fill)</option>
                 </select>
               </div>
+
+              {isRunning && (
+                <DiscoveryProgressCard job={liveJob} targetCount={batchCount} />
+              )}
 
               <div className="pt-2 border-t border-slate-800 flex justify-end">
                 <Button

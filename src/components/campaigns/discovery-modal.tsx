@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/modal';
 import { Campaign, DiscoveryJobStatus } from '@/types';
 import { safeFetchJson } from '@/lib/utils/api-client';
+import { DiscoveryProgressCard } from './discovery-progress';
 
 interface ProviderOption {
   id: string;
@@ -43,6 +44,7 @@ export function DiscoveryModal({
   const [selectedProvider, setSelectedProvider] = useState<string>('local_system');
   const [batchCount, setBatchCount] = useState<number>(10);
   const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [liveJob, setLiveJob] = useState<DiscoveryJobStatus | null>(null);
   const [jobResult, setJobResult] = useState<DiscoveryJobStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,6 +68,7 @@ export function DiscoveryModal({
     }
     setIsRunning(true);
     setError(null);
+    setLiveJob(null);
     setJobResult(null);
 
     try {
@@ -89,6 +92,7 @@ export function DiscoveryModal({
       }
 
       let finalJob = res.data;
+      setLiveJob(finalJob);
       const pollStart = Date.now();
       let consecutiveErrors = 0;
       while (
@@ -102,6 +106,7 @@ export function DiscoveryModal({
         if (statusRes.ok && statusRes.data) {
           consecutiveErrors = 0;
           finalJob = statusRes.data;
+          setLiveJob(finalJob);
           if (finalJob.status === 'completed' || finalJob.status === 'failed') {
             break;
           }
@@ -386,6 +391,10 @@ export function DiscoveryModal({
                 Each result passes through URL domain canonicalization and is matched against your database unique index. Duplicate websites are discarded automatically.
               </p>
             </div>
+
+            {isRunning && (
+              <DiscoveryProgressCard job={liveJob} targetCount={batchCount} />
+            )}
 
             <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
               <Button variant="outline" onClick={onClose} disabled={isRunning} className="text-xs">

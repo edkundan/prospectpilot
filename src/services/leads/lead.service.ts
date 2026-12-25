@@ -158,7 +158,10 @@ export class LeadService {
           const lead = getMemoryLeads().find((l) => l.id === id);
           return lead ? enrichLead(lead) : null;
         }
-        if (error.code === 'PGRST116') return null;
+        if (error.code === 'PGRST116') {
+          const localLead = getMemoryLeads().find((l) => l.id === id);
+          return localLead ? enrichLead(localLead) : null;
+        }
         console.error('Error fetching lead by id:', error);
         throw new Error(error.message);
       }

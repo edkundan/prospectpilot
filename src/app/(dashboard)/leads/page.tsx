@@ -248,12 +248,16 @@ export default function LeadsPage() {
   const handleQuickCrawl = async (leadId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     setCrawlingLeadId(leadId);
+    setError(null);
     try {
       const res = await safeFetchJson(`/api/leads/${leadId}/crawl`, { method: 'POST' });
-      if (!res.ok) throw new Error(res.error || 'Crawl failed');
+      if (!res.ok) {
+        setError(res.error || 'Could not scan website');
+        return;
+      }
       await fetchLeads();
-    } catch (err) {
-      console.error(err);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Crawl failed');
     } finally {
       setCrawlingLeadId(null);
     }
